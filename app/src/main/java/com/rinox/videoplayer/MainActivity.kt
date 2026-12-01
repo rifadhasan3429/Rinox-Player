@@ -238,6 +238,20 @@ fun RinoxAppContent(
     var selectedVideoPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
+    val pullRefreshConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.Drag && available.y > 55f && !isManualRefreshing && !isSelectionMode) {
+                    refreshMedia(userPullRefresh = true)
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     var activePlaylist by remember { mutableStateOf<List<VideoItem>?>(null) }
     var activeIndex by remember { mutableIntStateOf(0) }
@@ -772,13 +786,13 @@ fun RinoxAppContent(
             }
         }
     ) { innerPadding ->
-        PullToRefreshBox(
-            isRefreshing = isManualRefreshing,
-            onRefresh = { refreshMedia(userPullRefresh = true) },
+                Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .nestedScroll(pullRefreshConnection)
         ) {
+
             if (activeScreen == 1) {
                 if (settings.privacyPin.isNotEmpty() && !isPrivacyUnlocked) {
                     Column(
