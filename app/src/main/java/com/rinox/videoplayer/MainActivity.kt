@@ -267,20 +267,6 @@ fun RinoxAppContent(
         scope.launch {
             if (userPullRefresh) isManualRefreshing = true
             else if (!silent && folders.isEmpty() && allVideos.isEmpty()) isLoading = true
-val pullRefreshConnection = remember {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                if (source == NestedScrollSource.Drag && available.y > 55f && !isManualRefreshing && !isSelectionMode) {
-                    refreshMedia(userPullRefresh = true)
-                }
-                return Offset.Zero
-            }
-        }
-    }
 
             val (loadedFolders, loadedVideos) = repository.loadAllMedia(
                 settings = settings,
@@ -308,6 +294,20 @@ val pullRefreshConnection = remember {
             Toast.makeText(context, "Deleted successfully", Toast.LENGTH_SHORT).show()
             clearSelection()
             refreshMedia(silent = true)
+        }
+    }
+val pullRefreshConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.Drag && available.y > 55f && !isManualRefreshing && !isSelectionMode) {
+                    refreshMedia(userPullRefresh = true)
+                }
+                return Offset.Zero
+            }
         }
     }
 
