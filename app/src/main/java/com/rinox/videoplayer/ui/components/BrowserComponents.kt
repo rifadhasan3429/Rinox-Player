@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -45,6 +46,15 @@ import com.rinox.videoplayer.utils.FormatUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private object BrowserListTypography {
+    val folderTitle = 14.5.sp
+    val folderSubtitle = 11.5.sp
+    val videoListTitle = 13.sp
+    val videoGridTitle = 12.sp
+    val videoMeta = 10.5.sp
+    val videoPath = 9.5.sp
+}
 @Composable
 fun CustomFolderVectorIcon(
     folderName: String,
@@ -134,6 +144,10 @@ fun FolderCardItem(
     isDark: Boolean,
     accentColor: Color,
     showFolderDuration: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onEnterSelection: () -> Unit = {},
     onClick: () -> Unit,
     onPlayAll: () -> Unit,
     onRenameFolder: () -> Unit,
@@ -148,14 +162,20 @@ fun FolderCardItem(
     val subColor = if (isDark) Color(0xFF9AA3B2) else Color(0xFF5A6270)
     val menuBg = if (isDark) DarkCard else Color.White
     val unwatchedCount = remember(folder.videos) { folder.videos.count { !it.isWatched } }
+    val selectedBg = if (isSelected) accentColor.copy(alpha = 0.16f) else Color.Transparent
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
+            .background(selectedBg)
+            .then(
+                if (isSelected) Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                else Modifier
+            )
             .combinedClickable(
-                onClick = onClick,
-                onLongClick = { menuExpanded = true }
+                onClick = { if (isSelectionMode) onToggleSelect() else onClick() },
+                onLongClick = { if (isSelectionMode) onToggleSelect() else onEnterSelection() }
             )
             .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -171,7 +191,8 @@ fun FolderCardItem(
             Text(
                 text = folder.name,
                 color = titleColor,
-                fontSize = 16.sp,
+                fontSize = BrowserListTypography.folderTitle,
+                lineHeight = 19.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -185,56 +206,69 @@ fun FolderCardItem(
             Text(
                 text = subText,
                 color = subColor,
-                fontSize = 13.sp,
+                fontSize = BrowserListTypography.folderSubtitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
 
-        Box {
-            IconButton(onClick = { menuExpanded = true }) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = "Folder Options", tint = subColor.copy(alpha = 0.75f))
-            }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { menuExpanded = false },
-                modifier = Modifier.background(menuBg)
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Play All", color = titleColor) },
-                    leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, tint = accentColor) },
-                    onClick = { menuExpanded = false; onPlayAll() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Rename Folder", color = titleColor) },
-                    leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = titleColor) },
-                    onClick = { menuExpanded = false; onRenameFolder() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Copy Folder to...", color = titleColor) },
-                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, null, tint = titleColor) },
-                    onClick = { menuExpanded = false; onCopyFolder() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Move Folder to...", color = titleColor) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null, tint = titleColor) },
-                    onClick = { menuExpanded = false; onMoveFolder() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Hide Folder", color = titleColor) },
-                    leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null, tint = titleColor) },
-                    onClick = { menuExpanded = false; onHideFolder() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Properties", color = titleColor) },
-                    leadingIcon = { Icon(Icons.Rounded.Info, null, tint = titleColor) },
-                    onClick = { menuExpanded = false; onProperties() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Delete Folder", color = Color(0xFFEF5350)) },
-                    leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Color(0xFFEF5350)) },
-                    onClick = { menuExpanded = false; onDeleteFolder() }
-                )
+        if (isSelectionMode) {
+            Checkbox(
+                checked = isSelected,
+                onCheckedChange = { onToggleSelect() },
+                colors = CheckboxDefaults.colors(checkedColor = accentColor)
+            )
+        } else {
+            Box {
+                IconButton(onClick = { menuExpanded = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "Folder Options", tint = subColor.copy(alpha = 0.75f))
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                    modifier = Modifier.background(menuBg)
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Play All", color = titleColor) },
+                        leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, tint = accentColor) },
+                        onClick = { menuExpanded = false; onPlayAll() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Select", color = titleColor) },
+                        leadingIcon = { Icon(Icons.Rounded.CheckCircleOutline, null, tint = titleColor) },
+                        onClick = { menuExpanded = false; onEnterSelection() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Rename Folder", color = titleColor) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = titleColor) },
+                        onClick = { menuExpanded = false; onRenameFolder() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Copy Folder to...", color = titleColor) },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, null, tint = titleColor) },
+                        onClick = { menuExpanded = false; onCopyFolder() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Move Folder to...", color = titleColor) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null, tint = titleColor) },
+                        onClick = { menuExpanded = false; onMoveFolder() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Hide Folder", color = titleColor) },
+                        leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null, tint = titleColor) },
+                        onClick = { menuExpanded = false; onHideFolder() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Properties", color = titleColor) },
+                        leadingIcon = { Icon(Icons.Rounded.Info, null, tint = titleColor) },
+                        onClick = { menuExpanded = false; onProperties() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete Folder", color = Color(0xFFEF5350)) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Color(0xFFEF5350)) },
+                        onClick = { menuExpanded = false; onDeleteFolder() }
+                    )
+                }
             }
         }
     }
@@ -322,6 +356,7 @@ fun VideoThumbnailBox(
         }
     }
 }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideoCardItem(
@@ -330,6 +365,10 @@ fun VideoCardItem(
     accentColor: Color,
     fields: BrowserCardFields = BrowserCardFields(),
     isGrid: Boolean = false,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
+    onEnterSelection: () -> Unit = {},
     onClick: () -> Unit,
     onPlay: () -> Unit,
     onRename: () -> Unit,
@@ -341,7 +380,11 @@ fun VideoCardItem(
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val cardBg = if (isDark) DarkCard else Color(0xFFF3F5F8)
+    val cardBg = when {
+        isSelected -> accentColor.copy(alpha = 0.16f)
+        isDark -> DarkCard
+        else -> Color(0xFFF3F5F8)
+    }
     val titleColor = if (isDark) Color.White else Color(0xFF111318)
     val subColor = if (isDark) Color(0xFF9AA3B2) else Color(0xFF5A6270)
 
@@ -349,70 +392,90 @@ fun VideoCardItem(
         buildList {
             if (fields.showResolution) add(video.resolutionLabel)
             if (fields.showSize) add(FormatUtils.formatSize(video.sizeBytes))
-            if (fields.showFps) add("${video.fps} FPS")
+            if (fields.showFps) add(video.formattedFps)
             if (fields.showExtension) {
                 val ext = video.displayName.substringAfterLast('.', "").uppercase()
                 if (ext.isNotEmpty()) add(ext)
             }
         }.joinToString(" • ")
     }
-
     if (isGrid) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(cardBg)
-                .combinedClickable(onClick = onClick, onLongClick = { menuExpanded = true })
+                .then(
+                    if (isSelected) Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    else Modifier
+                )
+                .combinedClickable(
+                    onClick = { if (isSelectionMode) onToggleSelect() else onClick() },
+                    onLongClick = { if (isSelectionMode) onToggleSelect() else onEnterSelection() }
+                )
                 .padding(8.dp)
         ) {
-            VideoThumbnailBox(
-                video = video,
-                accentColor = accentColor,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(100.dp)
-            )
+            Box {
+                VideoThumbnailBox(
+                    video = video,
+                    accentColor = accentColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(100.dp)
+                )
+                if (isSelectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onToggleSelect() },
+                        colors = CheckboxDefaults.colors(checkedColor = accentColor),
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = video.displayName,
                     color = titleColor,
-                    fontSize = 13.sp,
+                    fontSize = BrowserListTypography.videoGridTitle,
+                    lineHeight = 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Box {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "Options", tint = subColor, modifier = Modifier.size(18.dp))
+                if (!isSelectionMode) {
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "Options", tint = subColor, modifier = Modifier.size(18.dp))
+                        }
+                        VideoOptionsDropdown(
+                            expanded = menuExpanded,
+                            onDismiss = { menuExpanded = false },
+                            isDark = isDark,
+                            accentColor = accentColor,
+                            isPrivate = video.isPrivate,
+                            onSelect = onEnterSelection,
+                            onPlay = onPlay,
+                            onRename = onRename,
+                            onCopyTo = onCopyTo,
+                            onMoveTo = onMoveTo,
+                            onTogglePrivacy = onTogglePrivacy,
+                            onShare = onShare,
+                            onProperties = onProperties,
+                            onDelete = onDelete
+                        )
                     }
-                    VideoOptionsDropdown(
-                        expanded = menuExpanded,
-                        onDismiss = { menuExpanded = false },
-                        isDark = isDark,
-                        accentColor = accentColor,
-                        isPrivate = video.isPrivate,
-                        onPlay = onPlay,
-                        onRename = onRename,
-                        onCopyTo = onCopyTo,
-                        onMoveTo = onMoveTo,
-                        onTogglePrivacy = onTogglePrivacy,
-                        onShare = onShare,
-                        onProperties = onProperties,
-                        onDelete = onDelete
-                    )
                 }
             }
             if (metaParts.isNotEmpty()) {
                 Text(
                     text = metaParts,
                     color = subColor,
-                    fontSize = 11.sp,
+                    fontSize = BrowserListTypography.videoMeta,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -423,7 +486,15 @@ fun VideoCardItem(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
-                .combinedClickable(onClick = onClick, onLongClick = { menuExpanded = true })
+                .background(if (isSelected) accentColor.copy(alpha = 0.16f) else Color.Transparent)
+                .then(
+                    if (isSelected) Modifier.border(1.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    else Modifier
+                )
+                .combinedClickable(
+                    onClick = { if (isSelectionMode) onToggleSelect() else onClick() },
+                    onLongClick = { if (isSelectionMode) onToggleSelect() else onEnterSelection() }
+                )
                 .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -439,7 +510,8 @@ fun VideoCardItem(
                 Text(
                     text = video.displayName,
                     color = titleColor,
-                    fontSize = 14.sp,
+                    fontSize = BrowserListTypography.videoListTitle,
+                    lineHeight = 17.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
@@ -460,7 +532,7 @@ fun VideoCardItem(
                     Text(
                         text = metaParts,
                         color = subColor,
-                        fontSize = 11.sp,
+                        fontSize = BrowserListTypography.videoMeta,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -469,32 +541,41 @@ fun VideoCardItem(
                     Text(
                         text = video.folderPath,
                         color = subColor.copy(alpha = 0.75f),
-                        fontSize = 10.sp,
+                        fontSize = BrowserListTypography.videoPath,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "Video Options", tint = subColor)
-                }
-                VideoOptionsDropdown(
-                    expanded = menuExpanded,
-                    onDismiss = { menuExpanded = false },
-                    isDark = isDark,
-                    accentColor = accentColor,
-                    isPrivate = video.isPrivate,
-                    onPlay = onPlay,
-                    onRename = onRename,
-                    onCopyTo = onCopyTo,
-                    onMoveTo = onMoveTo,
-                    onTogglePrivacy = onTogglePrivacy,
-                    onShare = onShare,
-                    onProperties = onProperties,
-                    onDelete = onDelete
+            if (isSelectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect() },
+                    colors = CheckboxDefaults.colors(checkedColor = accentColor)
                 )
+            } else {
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Video Options", tint = subColor)
+                    }
+                    VideoOptionsDropdown(
+                        expanded = menuExpanded,
+                        onDismiss = { menuExpanded = false },
+                        isDark = isDark,
+                        accentColor = accentColor,
+                        isPrivate = video.isPrivate,
+                        onSelect = onEnterSelection,
+                        onPlay = onPlay,
+                        onRename = onRename,
+                        onCopyTo = onCopyTo,
+                        onMoveTo = onMoveTo,
+                        onTogglePrivacy = onTogglePrivacy,
+                        onShare = onShare,
+                        onProperties = onProperties,
+                        onDelete = onDelete
+                    )
+                }
             }
         }
     }
@@ -506,6 +587,7 @@ private fun VideoOptionsDropdown(
     isDark: Boolean,
     accentColor: Color,
     isPrivate: Boolean,
+    onSelect: () -> Unit,
     onPlay: () -> Unit,
     onRename: () -> Unit,
     onCopyTo: () -> Unit,
@@ -527,6 +609,11 @@ private fun VideoOptionsDropdown(
             text = { Text("Play", color = textColor) },
             leadingIcon = { Icon(Icons.Rounded.PlayArrow, null, tint = accentColor) },
             onClick = { onDismiss(); onPlay() }
+        )
+        DropdownMenuItem(
+            text = { Text("Select", color = textColor) },
+            leadingIcon = { Icon(Icons.Rounded.CheckCircleOutline, null, tint = textColor) },
+            onClick = { onDismiss(); onSelect() }
         )
         DropdownMenuItem(
             text = { Text("Rename", color = textColor) },
@@ -758,6 +845,7 @@ fun ViewAndSortDialog(
         }
     )
 }
+
 @Composable
 private fun FieldToggleRow(label: String, checked: Boolean, textColor: Color, onCheckedChange: (Boolean) -> Unit) {
     Row(
@@ -776,7 +864,6 @@ private fun FieldToggleRow(label: String, checked: Boolean, textColor: Color, on
         Text(label, color = textColor, fontSize = 13.sp)
     }
 }
-
 @Composable
 fun TargetFolderPickerDialog(
     title: String,
@@ -865,6 +952,7 @@ fun TargetFolderPickerDialog(
         }
     )
 }
+
 @Composable
 fun RenameItemDialog(
     title: String,
