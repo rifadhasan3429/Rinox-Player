@@ -3,6 +3,9 @@ package com.rinox.videoplayer.data
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
@@ -22,6 +25,68 @@ class VideoRepository(private val context: Context) {
         }
     }
 
+    private val fpsCachePrefs by lazy {
+        context.getSharedPreferences("rinox_fps_cache_v1", Context.MODE_PRIVATE)
+    }
+
+    private fun extractAccurateFps(path: String, uri: Uri, sizeBytes: Long, dateAddedSec: Long, mediaStoreFps: Float): Double? {
+        if (mediaStoreFps > 0f && mediaStoreFps <= 240f) {
+            return mediaStoreFps.toDouble()
+        }
+        val cacheKey = "${path}_${sizeBytes}_${dateAddedSec}"
+        if (fpsCachePrefs.contains(cacheKey)) {
+            val cached = fpsCachePrefs.getFloat(cacheKey, -1f)
+            return if (cached > 0f && cached <= 240f) cached.toDouble() else null
+        }
+
+        var detected: Double? = null
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(path)
+            val capRate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toDoubleOrNull()
+            if (capRate != null && capRate > 0.0 && capRate <= 240.0) {
+                detected = capRate
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val frameCount = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toDoubleOrNull()
+                val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toDoubleOrNull()
+                if (frameCount != null && durationMs != null && frameCount > 1.0 && durationMs > 0.0) {
+                    val calc = (frameCount * 1000.0) / durationMs
+                    if (calc > 0.0 && calc <= 240.0) detected = calc
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { retriever.release() } catch (_: Exception) {}
+        }
+
+        if (detected == null) {
+            val extractor = MediaExtractor()
+            try {
+                extractor.setDataSource(path)
+                for (i in 0 until extractor.trackCount) {
+                    val format = extractor.getTrackFormat(i)
+                    val mime = format.getString(MediaFormat.KEY_MIME) ?: ""
+                    if (mime.startsWith("video/") && format.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                        val rate = try {
+                            format.getFloat(MediaFormat.KEY_FRAME_RATE).toDouble()
+                        } catch (_: Exception) {
+                            format.getInteger(MediaFormat.KEY_FRAME_RATE).toDouble()
+                        }
+                        if (rate > 0.0 && rate <= 240.0) {
+                            detected = rate
+                            break
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { extractor.release() } catch (_: Exception) {}
+            }
+        }
+
+        fpsCachePrefs.edit().putFloat(cacheKey, detected?.toFloat() ?: -1f).apply()
+        return detected
+    }
     suspend fun loadAllMedia(
         settings: AppSettings,
         settingsManager: SettingsManager,
@@ -104,9 +169,9 @@ class VideoRepository(private val context: Context) {
                     val height = cursor.getInt(hCol).coerceAtLeast(0)
                     val dateAdded = cursor.getLong(dateCol).coerceAtLeast(0L)
                     val mime = cursor.getString(mimeCol) ?: "video/mp4"
-                    val rawFps = if (fpsCol >= 0) cursor.getFloat(fpsCol).toInt() else 30
-                    val fps = if (rawFps in 1..240) rawFps else 30
+                    val rawFps = if (fpsCol >= 0) cursor.getFloat(fpsCol) else 0f
                     val contentUri = ContentUris.withAppendedId(collection, id)
+                    val accurateFps = extractAccurateFps(path, contentUri, size, dateAdded, rawFps)
                     val savedPos = (allPositions[path] as? Long) ?: 0L
 
                     allVideos.add(
@@ -124,7 +189,7 @@ class VideoRepository(private val context: Context) {
                             height = height,
                             dateAddedSec = dateAdded,
                             mimeType = mime,
-                            fps = fps,
+                            fps = accurateFps,
                             isWatched = settingsManager.isVideoWatched(path),
                             isPrivate = false,
                             lastPositionMs = savedPos
@@ -133,7 +198,6 @@ class VideoRepository(private val context: Context) {
                 }
             }
         } catch (_: Exception) {}
-
         val sortedVideos = sortVideos(allVideos, sortOption, sortDirection)
 
         val folderMap = sortedVideos.groupBy { it.folderPath }
@@ -152,6 +216,7 @@ class VideoRepository(private val context: Context) {
         val sortedFolders = sortFolders(rawFolders, sortOption, sortDirection)
         Pair(sortedFolders, sortedVideos)
     }
+
     fun sortVideos(
         videos: List<VideoItem>,
         option: SortOption,
@@ -167,7 +232,7 @@ class VideoRepository(private val context: Context) {
                 SortOption.SIZE -> a.sizeBytes.compareTo(b.sizeBytes)
                 SortOption.RESOLUTION -> (a.width.toLong() * a.height).compareTo(b.width.toLong() * b.height)
                 SortOption.PATH -> naturalCompare(a.path, b.path)
-                SortOption.FRAME_RATE -> a.fps.compareTo(b.fps)
+                SortOption.FRAME_RATE -> (a.fps ?: -1.0).compareTo(b.fps ?: -1.0)
                 SortOption.TYPE -> a.displayName.substringAfterLast('.', "").lowercase()
                     .compareTo(b.displayName.substringAfterLast('.', "").lowercase())
             }
@@ -195,6 +260,7 @@ class VideoRepository(private val context: Context) {
         }
         return folders.sortedWith(comparator)
     }
+
     fun naturalCompare(s1: String, s2: String): Int {
         var i1 = 0
         var i2 = 0
@@ -227,7 +293,6 @@ class VideoRepository(private val context: Context) {
         }
         return len1.compareTo(len2)
     }
-
     suspend fun getAvailableTargetFolders(existingFolders: List<VideoFolder>): List<File> = withContext(Dispatchers.IO) {
         val folderSet = linkedSetOf<String>()
         val rootDir = Environment.getExternalStorageDirectory()
@@ -240,6 +305,7 @@ class VideoRepository(private val context: Context) {
         existingFolders.forEach { folderSet.add(it.path) }
         folderSet.map { File(it) }.filter { it.exists() && it.isDirectory }
     }
+
     suspend fun renameVideo(video: VideoItem, newBaseName: String): Boolean = withContext(Dispatchers.IO) {
         val cleanName = newBaseName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
         if (cleanName.isEmpty()) return@withContext false
@@ -274,6 +340,7 @@ class VideoRepository(private val context: Context) {
         } catch (_: Exception) {}
         false
     }
+
     suspend fun copyVideoToFolder(video: VideoItem, targetFolder: File): Boolean = withContext(Dispatchers.IO) {
         try {
             val srcFile = File(video.path)
@@ -360,6 +427,16 @@ class VideoRepository(private val context: Context) {
         }
     }
 
+    suspend fun deleteMultipleVideos(videos: List<VideoItem>): List<VideoItem> = withContext(Dispatchers.IO) {
+        val remaining = mutableListOf<VideoItem>()
+        videos.forEach { vid ->
+            if (!deleteVideo(vid)) {
+                remaining.add(vid)
+            }
+        }
+        remaining
+    }
+
     suspend fun renameFolder(folder: VideoFolder, newFolderName: String): Boolean = withContext(Dispatchers.IO) {
         val cleanName = newFolderName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
         if (cleanName.isEmpty()) return@withContext false
@@ -389,6 +466,7 @@ class VideoRepository(private val context: Context) {
         } catch (_: Exception) {}
         false
     }
+
     suspend fun copyFolderTo(folder: VideoFolder, targetParentDir: File): Boolean = withContext(Dispatchers.IO) {
         try {
             val destFolder = File(targetParentDir, folder.name)
@@ -437,6 +515,7 @@ class VideoRepository(private val context: Context) {
             false
         }
     }
+
     suspend fun moveToPrivateVault(video: VideoItem): Boolean = withContext(Dispatchers.IO) {
         try {
             val srcFile = File(video.path)
@@ -499,6 +578,7 @@ class VideoRepository(private val context: Context) {
         }
         list.sortedByDescending { it.dateAddedSec }
     }
+
     suspend fun unhideFromPrivateVault(video: VideoItem): Boolean = withContext(Dispatchers.IO) {
         try {
             val vaultFile = File(video.path)
