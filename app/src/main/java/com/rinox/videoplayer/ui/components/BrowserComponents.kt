@@ -211,7 +211,6 @@ fun FolderCardItem(
                 overflow = TextOverflow.Ellipsis
             )
         }
-
         if (isSelectionMode) {
             Checkbox(
                 checked = isSelected,
@@ -277,6 +276,7 @@ fun FolderCardItem(
 fun VideoThumbnailBox(
     video: VideoItem,
     accentColor: Color,
+    showNewTag: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -302,7 +302,7 @@ fun VideoThumbnailBox(
 
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(8.dp))
             .background(Color(0xFF1A1E26)),
         contentAlignment = Alignment.Center
     ) {
@@ -318,22 +318,40 @@ fun VideoThumbnailBox(
                 imageVector = Icons.Rounded.Movie,
                 contentDescription = null,
                 tint = Color.Gray,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(26.dp)
             )
+        }
+
+        if (showNewTag && !video.isWatched && video.watchProgressFraction <= 0.01f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color(0xFFE53935))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = "NEW",
+                    color = Color.White,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 5.dp, bottom = if (video.watchProgressFraction > 0.01f) 7.dp else 5.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .padding(end = 4.dp, bottom = if (video.watchProgressFraction > 0.01f) 6.dp else 4.dp)
+                .clip(RoundedCornerShape(3.dp))
                 .background(Color(0xCC000000))
-                .padding(horizontal = 5.dp, vertical = 1.dp)
+                .padding(horizontal = 4.dp, vertical = 1.dp)
         ) {
             Text(
                 text = FormatUtils.formatDuration(video.durationMs),
                 color = Color.White,
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }
@@ -356,7 +374,6 @@ fun VideoThumbnailBox(
         }
     }
 }
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideoCardItem(
@@ -392,13 +409,14 @@ fun VideoCardItem(
         buildList {
             if (fields.showResolution) add(video.resolutionLabel)
             if (fields.showSize) add(FormatUtils.formatSize(video.sizeBytes))
-            if (fields.showFps) add(video.formattedFps)
+            if (fields.showFps && video.fps != null && video.fps > 0.0) add(video.formattedFps)
             if (fields.showExtension) {
                 val ext = video.displayName.substringAfterLast('.', "").uppercase()
                 if (ext.isNotEmpty()) add(ext)
             }
         }.joinToString(" • ")
     }
+
     if (isGrid) {
         Column(
             modifier = Modifier
@@ -419,6 +437,7 @@ fun VideoCardItem(
                 VideoThumbnailBox(
                     video = video,
                     accentColor = accentColor,
+                    showNewTag = fields.showNewTag,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(100.dp)
@@ -440,7 +459,7 @@ fun VideoCardItem(
                     fontSize = BrowserListTypography.videoGridTitle,
                     lineHeight = 16.sp,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 2,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
@@ -501,7 +520,8 @@ fun VideoCardItem(
             VideoThumbnailBox(
                 video = video,
                 accentColor = accentColor,
-                modifier = Modifier.size(width = 116.dp, height = 66.dp)
+                showNewTag = fields.showNewTag,
+                modifier = Modifier.size(width = 96.dp, height = 56.dp)
             )
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -513,22 +533,11 @@ fun VideoCardItem(
                     fontSize = BrowserListTypography.videoListTitle,
                     lineHeight = 17.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
+                    maxLines = 4,
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (fields.showNewTag && !video.isWatched && video.watchProgressFraction <= 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(RinoxBlue.copy(alpha = 0.18f))
-                                .padding(horizontal = 5.dp, vertical = 1.dp)
-                        ) {
-                            Text("NEW", color = RinoxBlue, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
+                if (metaParts.isNotEmpty()) {
                     Text(
                         text = metaParts,
                         color = subColor,
