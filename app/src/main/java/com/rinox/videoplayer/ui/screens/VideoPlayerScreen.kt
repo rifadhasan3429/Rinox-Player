@@ -120,8 +120,8 @@ fun VideoPlayerScreen(
     var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
     var decoderMode by remember { mutableStateOf(settings.defaultDecoder) }
     var isPlaying by remember { mutableStateOf(true) }
-    var currentPosMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(currentVideo.durationMs.coerceAtLeast(1L)) }
+    val currentPosState = remember { mutableLongStateOf(0L) }
+    val durationState = remember { mutableLongStateOf(currentVideo.durationMs.coerceAtLeast(1L)) }
     var controlsVisible by remember { mutableStateOf(true) }
     var quickRowExpanded by remember { mutableStateOf(false) }
     var rightPanelVisible by remember { mutableStateOf(false) }
@@ -134,26 +134,22 @@ fun VideoPlayerScreen(
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var is2xHolding by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
-    var loopMode by remember { mutableIntStateOf(0) } // 0 = Off, 1 = Loop One, 2 = Loop All
+    var loopMode by remember { mutableIntStateOf(0) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
 
-    // A-B Repeat States
     var abPointAMs by remember { mutableLongStateOf(-1L) }
     var abPointBMs by remember { mutableLongStateOf(-1L) }
 
-    // Smart Resume Banner States
     var resumeBannerPosMs by remember { mutableLongStateOf(0L) }
     var showResumeBanner by remember { mutableStateOf(false) }
 
-    // Display Style States
     var seekBarFlat by remember { mutableStateOf(false) }
     var showRemainingTime by remember { mutableStateOf(true) }
 
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
     var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
 
-    // World-Class Subtitle Customization States
     var customSubUri by remember { mutableStateOf<Uri?>(null) }
     var customSubName by remember { mutableStateOf<String?>(null) }
     var dynamicSubSizeSp by remember { mutableFloatStateOf(settings.subFontSize.toFloat().coerceIn(10f, 54f)) }
@@ -170,12 +166,11 @@ fun VideoPlayerScreen(
             } catch (_: Exception) {}
             customSubUri = uri
             customSubName = uri.lastPathSegment ?: "External Subtitle"
-            val resumeAt = activePlayer?.currentPosition ?: currentPosMs
+            val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
             engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
             Toast.makeText(context, "Subtitle Loaded: $customSubName", Toast.LENGTH_SHORT).show()
         }
     }
-
     val aspectModes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit",
         AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretch",
@@ -187,7 +182,7 @@ fun VideoPlayerScreen(
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
-    var liveFps by remember { mutableIntStateOf(currentVideo.fps.coerceAtLeast(24)) }
+    var liveFps by remember { mutableIntStateOf((currentVideo.fps?.roundToInt() ?: 30).coerceAtLeast(24)) }
 
     var accumulatedSeekSec by remember { mutableIntStateOf(0) }
     var lastTapTimestamp by remember { mutableLongStateOf(0L) }
@@ -311,7 +306,8 @@ fun VideoPlayerScreen(
         customSubUri = null; customSubName = null
         playbackErrorMessage = null
         abPointAMs = -1L; abPointBMs = -1L
-        liveFps = currentVideo.fps.coerceAtLeast(24)
+        liveFps = (currentVideo.fps?.roundToInt() ?: 30).coerceAtLeast(24)
+        durationState.longValue = currentVideo.durationMs.coerceAtLeast(1L)
         if (currentVideo.width > 0 && currentVideo.height > 0) {
             videoAspectRatio = currentVideo.width.toFloat() / currentVideo.height.toFloat()
         }
@@ -403,9 +399,12 @@ fun VideoPlayerScreen(
                 subTracks = engine.getSubtitleTracks()
                 val vf = engine.exoPlayer?.videoFormat
                 val detectedFps = vf?.frameRate?.roundToInt() ?: 0
-                if (detectedFps > 0) liveFps = detectedFps
+                if (detectedFps > 0 && detectedFps != liveFps) liveFps = detectedFps
                 if (vf != null && vf.width > 0 && vf.height > 0) {
-                    videoAspectRatio = (vf.width * vf.pixelWidthHeightRatio) / vf.height.toFloat()
+                    val nextAspect = (vf.width * vf.pixelWidthHeightRatio) / vf.height.toFloat()
+                    if (abs(nextAspect - videoAspectRatio) > 0.005f) {
+                        videoAspectRatio = nextAspect
+                    }
                 }
             }
         )
@@ -418,27 +417,32 @@ fun VideoPlayerScreen(
     }
 
     LaunchedEffect(currentVideo.path) {
+        val posPrefs = context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
+        var lastSavedTick = 0L
         while (true) {
-            delay(200L)
+            delay(250L)
             activePlayer?.let { p ->
-                isPlaying = p.isPlaying
-                currentPosMs = p.currentPosition.coerceAtLeast(0L)
-                if (p.duration > 0L) durationMs = p.duration
+                val playingNow = p.isPlaying
+                if (playingNow != isPlaying) isPlaying = playingNow
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                currentPosState.longValue = pos
+                val dur = p.duration
+                if (dur > 0L && dur != durationState.longValue) durationState.longValue = dur
 
-                if (abPointAMs >= 0L && abPointBMs > abPointAMs && currentPosMs >= abPointBMs) {
+                if (abPointAMs >= 0L && abPointBMs > abPointAMs && pos >= abPointBMs) {
                     p.seekTo(abPointAMs)
                 }
 
-                val vf = p.videoFormat
-                val fpsVal = vf?.frameRate?.roundToInt() ?: 0
-                if (fpsVal > 0) liveFps = fpsVal
                 val vs: VideoSize = p.videoSize
                 if (vs.width > 0 && vs.height > 0) {
-                    videoAspectRatio = (vs.width * vs.pixelWidthHeightRatio) / vs.height.toFloat()
+                    val nextAspect = (vs.width * vs.pixelWidthHeightRatio) / vs.height.toFloat()
+                    if (abs(nextAspect - videoAspectRatio) > 0.005f) {
+                        videoAspectRatio = nextAspect
+                    }
                 }
-                if (p.isPlaying && currentPosMs > 2000L) {
-                    context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
-                        .edit().putLong(currentVideo.path, currentPosMs).apply()
+                if (playingNow && pos > 2000L && abs(pos - lastSavedTick) >= 1500L) {
+                    lastSavedTick = pos
+                    posPrefs.edit().putLong(currentVideo.path, pos).apply()
                 }
             }
             if (hudText != null && System.currentTimeMillis() - lastTapTimestamp > 700L && isTapSeekHud) {
@@ -577,14 +581,13 @@ fun VideoPlayerScreen(
             },
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer(
-                    scaleX = zoomScale,
-                    scaleY = zoomScale,
-                    translationX = panX,
+                .graphicsLayer {
+                    scaleX = zoomScale
+                    scaleY = zoomScale
+                    translationX = panX
                     translationY = panY
-                )
+                }
         )
-
         if (nightModeEnabled) {
             Box(
                 modifier = Modifier
@@ -608,24 +611,34 @@ fun VideoPlayerScreen(
                     .fillMaxSize()
                     .pointerInput(Unit) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
-                            if (zoom != 1f || (abs(zoomScale - 1f) > 0.02f && (pan.x != 0f || pan.y != 0f))) {
-                                val h = size.height.toFloat().coerceAtLeast(1f)
-                                if (centroid.y > h * 0.70f && abs(zoomScale - 1f) <= 0.05f && zoom != 1f) {
-                                    dynamicSubSizeSp = (dynamicSubSizeSp * zoom).coerceIn(10f, 54f)
-                                    isTapSeekHud = false
-                                    hudText = "Subtitle Size: ${dynamicSubSizeSp.roundToInt()}sp"
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            if (centroid.y > h * 0.72f && abs(zoomScale - 1f) <= 0.05f && zoom != 1f) {
+                                dynamicSubSizeSp = (dynamicSubSizeSp * zoom).coerceIn(10f, 54f)
+                                isTapSeekHud = false
+                                hudText = "Subtitle Size: ${dynamicSubSizeSp.roundToInt()}sp"
+                            } else if (zoom != 1f || abs(zoomScale - 1f) > 0.02f) {
+                                val oldScale = zoomScale
+                                val newScale = (oldScale * zoom).coerceIn(0.5f, 4.0f)
+                                val scaleFactor = newScale / oldScale
+                                val focalX = centroid.x - (w / 2f)
+                                val focalY = centroid.y - (h / 2f)
+
+                                isTapSeekHud = false
+                                if (abs(newScale - 1f) <= 0.03f && zoom < 1f) {
+                                    zoomScale = 1f
+                                    panX = 0f
+                                    panY = 0f
+                                    hudText = "100%"
                                 } else {
-                                    zoomScale = (zoomScale * zoom).coerceIn(0.25f, 4.0f)
-                                    isTapSeekHud = false
-                                    if (abs(zoomScale - 1f) > 0.03f) {
-                                        panX += pan.x
-                                        panY += pan.y
-                                        hudText = "${(zoomScale * 100).roundToInt()}%"
-                                    } else {
-                                        zoomScale = 1f
-                                        panX = 0f; panY = 0f
-                                        hudText = "100%"
-                                    }
+                                    val nextPanX = (panX - focalX) * scaleFactor + focalX + pan.x
+                                    val nextPanY = (panY - focalY) * scaleFactor + focalY + pan.y
+                                    val maxPanX = ((w * newScale) - w).coerceAtLeast(0f) / 2f + (w * 0.15f)
+                                    val maxPanY = ((h * newScale) - h).coerceAtLeast(0f) / 2f + (h * 0.15f)
+                                    zoomScale = newScale
+                                    panX = nextPanX.coerceIn(-maxPanX, maxPanX)
+                                    panY = nextPanY.coerceIn(-maxPanY, maxPanY)
+                                    hudText = "${(newScale * 100).roundToInt()}%"
                                 }
                             }
                         }
@@ -646,9 +659,9 @@ fun VideoPlayerScreen(
                                     accumulatedSeekSec = nextAcc
                                     lastTapTimestamp = now
                                     val targetPos = ((activePlayer?.currentPosition ?: 0L) + dir * settings.seekStepSeconds * 1000L)
-                                        .coerceIn(0L, durationMs)
+                                        .coerceIn(0L, durationState.longValue)
                                     activePlayer?.seekTo(targetPos)
-                                    currentPosMs = targetPos
+                                    currentPosState.longValue = targetPos
                                     isTapSeekHud = true
                                     hudText = if (accumulatedSeekSec > 0) "+${accumulatedSeekSec}s" else "${accumulatedSeekSec}s"
                                 } else {
@@ -666,18 +679,18 @@ fun VideoPlayerScreen(
                                     accumulatedSeekSec = (accumulatedSeekSec + settings.seekStepSeconds)
                                         .coerceAtMost(100 * settings.seekStepSeconds)
                                     val targetPos = ((activePlayer?.currentPosition ?: 0L) + settings.seekStepSeconds * 1000L)
-                                        .coerceIn(0L, durationMs)
+                                        .coerceIn(0L, durationState.longValue)
                                     activePlayer?.seekTo(targetPos)
-                                    currentPosMs = targetPos
+                                    currentPosState.longValue = targetPos
                                     isTapSeekHud = true
                                     hudText = "+${accumulatedSeekSec}s"
                                 } else if (offset.x < widthPx * 0.35f) {
                                     accumulatedSeekSec = (accumulatedSeekSec - settings.seekStepSeconds)
                                         .coerceAtLeast(-100 * settings.seekStepSeconds)
                                     val targetPos = ((activePlayer?.currentPosition ?: 0L) - settings.seekStepSeconds * 1000L)
-                                        .coerceIn(0L, durationMs)
+                                        .coerceIn(0L, durationState.longValue)
                                     activePlayer?.seekTo(targetPos)
-                                    currentPosMs = targetPos
+                                    currentPosState.longValue = targetPos
                                     isTapSeekHud = true
                                     hudText = "${accumulatedSeekSec}s"
                                 } else {
@@ -757,9 +770,9 @@ fun VideoPlayerScreen(
                                             if (abs(dx) > abs(dy)) {
                                                 val seekDeltaMs = ((dx / w) * 45000L).toLong()
                                                 val newPos = ((activePlayer?.currentPosition ?: 0L) + seekDeltaMs)
-                                                    .coerceIn(0L, durationMs)
+                                                    .coerceIn(0L, durationState.longValue)
                                                 activePlayer?.seekTo(newPos)
-                                                currentPosMs = newPos
+                                                currentPosState.longValue = newPos
                                                 hudText = FormatUtils.formatDuration(newPos)
                                             }
                                         }
@@ -996,12 +1009,12 @@ fun VideoPlayerScreen(
                                     onClick = {
                                         when {
                                             abPointAMs < 0L -> {
-                                                abPointAMs = currentPosMs
+                                                abPointAMs = currentPosState.longValue
                                                 Toast.makeText(context, "Point A set", Toast.LENGTH_SHORT).show()
                                             }
                                             abPointBMs < 0L -> {
-                                                if (currentPosMs > abPointAMs + 1000L) {
-                                                    abPointBMs = currentPosMs
+                                                if (currentPosState.longValue > abPointAMs + 1000L) {
+                                                    abPointBMs = currentPosState.longValue
                                                     Toast.makeText(context, "A-B Repeat Active", Toast.LENGTH_SHORT).show()
                                                 }
                                             }
@@ -1100,41 +1113,25 @@ fun VideoPlayerScreen(
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable {
                                     activePlayer?.seekTo(0L)
-                                    currentPosMs = 0L
+                                    currentPosState.longValue = 0L
                                     showResumeBanner = false
                                 }
                             )
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(FormatUtils.formatDuration(currentPosMs), color = Color.White, fontSize = 12.sp)
-                        Slider(
-                            value = currentPosMs.toFloat(),
-                            onValueChange = { pos ->
-                                currentPosMs = pos.toLong()
-                                activePlayer?.seekTo(currentPosMs)
-                            },
-                            valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
-                            colors = SliderDefaults.colors(
-                                thumbColor = if (seekBarFlat) Color.Transparent else Color(0xFF42A5F5),
-                                activeTrackColor = Color(0xFF42A5F5),
-                                inactiveTrackColor = Color.White.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.weight(1f).height(26.dp).padding(horizontal = 10.dp)
-                        )
-                        val rightTimeText = if (showRemainingTime) {
-                            "-${FormatUtils.formatDuration((durationMs - currentPosMs).coerceAtLeast(0L))}"
-                        } else {
-                            FormatUtils.formatDuration(durationMs)
-                        }
-                        Text(
-                            text = rightTimeText,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            modifier = Modifier.clickable { showRemainingTime = !showRemainingTime }
-                        )
-                    }
+                    IsolatedPlayerSeekBar(
+                        currentPosState = currentPosState,
+                        durationState = durationState,
+                        seekBarFlat = seekBarFlat,
+                        showRemainingTime = showRemainingTime,
+                        onSeek = { pos ->
+                            currentPosState.longValue = pos
+                            activePlayer?.seekTo(pos)
+                        },
+                        onToggleRemaining = { showRemainingTime = !showRemainingTime }
+                    )
+
                     Spacer(modifier = Modifier.height(4.dp))
 
                     Row(
@@ -1371,7 +1368,7 @@ fun VideoPlayerScreen(
                         OutlinedButton(onClick = { subSyncOffsetMs = 0L }) { Text("Reset", fontSize = 12.sp) }
                         OutlinedButton(onClick = {
                             subSyncOffsetMs += 100L
-                            activePlayer?.let { it.seekTo((it.currentPosition + 100L).coerceAtMost(durationMs)) }
+                            activePlayer?.let { it.seekTo((it.currentPosition + 100L).coerceAtMost(durationState.longValue)) }
                         }) { Text("+0.1s", fontSize = 12.sp) }
                     }
                 }
@@ -1442,7 +1439,6 @@ fun VideoPlayerScreen(
             confirmButton = {}
         )
     }
-
     if (showAudioDialog) {
         AlertDialog(
             onDismissRequest = { showAudioDialog = false },
@@ -1483,8 +1479,8 @@ fun VideoPlayerScreen(
                         onClick = {
                             showSubDialog = false
                             try {
-                                val query = Uri.encode(currentVideo.title)
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://opensubtitles.org"))
+                                val subSiteUrl = "https://" + "opensubtitles.org"
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(subSiteUrl))
                                 context.startActivity(intent)
                             } catch (_: Exception) {}
                         },
@@ -1509,6 +1505,43 @@ fun VideoPlayerScreen(
                 }
             },
             confirmButton = {}
+        )
+    }
+}
+@Composable
+private fun IsolatedPlayerSeekBar(
+    currentPosState: State<Long>,
+    durationState: State<Long>,
+    seekBarFlat: Boolean,
+    showRemainingTime: Boolean,
+    onSeek: (Long) -> Unit,
+    onToggleRemaining: () -> Unit
+) {
+    val currentPosMs = currentPosState.value
+    val durationMs = durationState.value
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(FormatUtils.formatDuration(currentPosMs), color = Color.White, fontSize = 12.sp)
+        Slider(
+            value = currentPosMs.toFloat(),
+            onValueChange = { pos -> onSeek(pos.toLong()) },
+            valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+            colors = SliderDefaults.colors(
+                thumbColor = if (seekBarFlat) Color.Transparent else Color(0xFF42A5F5),
+                activeTrackColor = Color(0xFF42A5F5),
+                inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+            ),
+            modifier = Modifier.weight(1f).height(26.dp).padding(horizontal = 10.dp)
+        )
+        val rightTimeText = if (showRemainingTime) {
+            "-${FormatUtils.formatDuration((durationMs - currentPosMs).coerceAtLeast(0L))}"
+        } else {
+            FormatUtils.formatDuration(durationMs)
+        }
+        Text(
+            text = rightTimeText,
+            color = Color.White,
+            fontSize = 12.sp,
+            modifier = Modifier.clickable { onToggleRemaining() }
         )
     }
 }
