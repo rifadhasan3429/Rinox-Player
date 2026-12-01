@@ -12,8 +12,8 @@ android {
         applicationId = "com.rinox.videoplayer"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull() ?: 2
+        versionName = System.getenv("APP_VERSION_NAME") ?: "1.0.2"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -42,7 +42,6 @@ android {
             keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
-
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -93,7 +92,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Google Official Maven Central Media3 Engine (Matched with NextLib 1.7.1-0.9.0)
     val media3Version = "1.7.1"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-dash:$media3Version")
@@ -102,6 +100,5 @@ dependencies {
     implementation("androidx.media3:media3-common:$media3Version")
     implementation("androidx.media3:media3-session:$media3Version")
 
-    // NextLib Full FFmpeg Video + Audio Decoder (10-bit HEVC/MKV & AC3/EAC3/DTS)
     implementation("io.github.anilbeesetti:nextlib-media3ext:1.7.1-0.9.0")
 }
