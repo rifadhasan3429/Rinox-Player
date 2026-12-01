@@ -5,16 +5,21 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.database.ContentObserver
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.*
@@ -48,6 +53,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -57,6 +63,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.rinox.videoplayer.data.*
 import com.rinox.videoplayer.ui.components.*
 import com.rinox.videoplayer.ui.screens.AccentPalette
@@ -66,6 +74,7 @@ import com.rinox.videoplayer.ui.theme.*
 import com.rinox.videoplayer.utils.FormatUtils
 import com.rinox.videoplayer.utils.GitHubReleaseInfo
 import com.rinox.videoplayer.utils.GitHubUpdateChecker
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -148,6 +157,7 @@ fun RinoxAppContent(
     initialExternalUri: Uri?
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val repository = remember { VideoRepository(context) }
 
@@ -159,6 +169,10 @@ fun RinoxAppContent(
     }
 
     var availableUpdate by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableIntStateOf(0) }
+    var pendingInstallRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+
     LaunchedEffect(Unit) {
         delay(2000L)
         val rel = GitHubUpdateChecker.checkForUpdate(context)
@@ -186,7 +200,6 @@ fun RinoxAppContent(
         ),
         label = "shimmer"
     )
-
     var viewMode by remember { mutableStateOf(BrowserViewMode.ALL_FOLDERS) }
     var layoutMode by remember {
         mutableStateOf(if (settings.isGridView) BrowserLayoutMode.GRID else BrowserLayoutMode.LIST)
@@ -214,6 +227,11 @@ fun RinoxAppContent(
     var privateVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
 
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedVideoPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBatchDeleteDialog by remember { mutableStateOf(false) }
+
     var activePlaylist by remember { mutableStateOf<List<VideoItem>?>(null) }
     var activeIndex by remember { mutableIntStateOf(0) }
 
@@ -231,11 +249,16 @@ fun RinoxAppContent(
     var folderToDelete by remember { mutableStateOf<VideoFolder?>(null) }
     var folderProperties by remember { mutableStateOf<VideoFolder?>(null) }
     var availableTargetDirs by remember { mutableStateOf<List<File>>(emptyList()) }
+    fun clearSelection() {
+        isSelectionMode = false
+        selectedVideoPaths = emptySet()
+        selectedFolderPaths = emptySet()
+    }
 
-    fun refreshMedia() {
+    fun refreshMedia(silent: Boolean = false) {
         if (!hasPermission) return
         scope.launch {
-            if (folders.isEmpty() && allVideos.isEmpty()) isLoading = true
+            if (!silent && folders.isEmpty() && allVideos.isEmpty()) isLoading = true
             val (loadedFolders, loadedVideos) = repository.loadAllMedia(
                 settings = settings,
                 settingsManager = settingsManager,
@@ -250,6 +273,101 @@ fun RinoxAppContent(
             }
             privateVideos = repository.loadPrivateVideos()
             isLoading = false
+        }
+    }
+
+    val mediaDeleteLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            Toast.makeText(context, "Deleted successfully", Toast.LENGTH_SHORT).show()
+            clearSelection()
+            refreshMedia(silent = true)
+        }
+    }
+
+    fun performBatchDelete(videosToRemove: List<VideoItem>) {
+        if (videosToRemove.isEmpty()) return
+        scope.launch {
+            val remaining = repository.deleteMultipleVideos(videosToRemove)
+            if (remaining.isEmpty()) {
+                Toast.makeText(context, "Deleted ${videosToRemove.size} item(s)", Toast.LENGTH_SHORT).show()
+                clearSelection()
+                refreshMedia(silent = true)
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    val uris = remaining.map { it.uri }
+                    val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, uris)
+                    mediaDeleteLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Some files could not be deleted", Toast.LENGTH_SHORT).show()
+                    clearSelection()
+                    refreshMedia(silent = true)
+                }
+            } else {
+                Toast.makeText(context, "Deleted with partial errors", Toast.LENGTH_SHORT).show()
+                clearSelection()
+                refreshMedia(silent = true)
+            }
+        }
+    }
+    DisposableEffect(hasPermission, lifecycleOwner) {
+        var debounceJob: Job? = null
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                super.onChange(selfChange)
+                if (!hasPermission) return
+                debounceJob?.cancel()
+                debounceJob = scope.launch {
+                    delay(700L)
+                    refreshMedia(silent = true)
+                }
+            }
+        }
+
+        if (hasPermission) {
+            try {
+                context.contentResolver.registerContentObserver(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    true,
+                    observer
+                )
+            } catch (_: Exception) {}
+        }
+
+        val lifeObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasPermission = checkStoragePermission(context)
+                if (hasPermission) {
+                    refreshMedia(silent = true)
+                }
+                val pending = pendingInstallRelease
+                if (pending != null && GitHubUpdateChecker.canInstallUnknownApps(context)) {
+                    pendingInstallRelease = null
+                    isDownloadingUpdate = true
+                    updateDownloadProgress = 0
+                    scope.launch {
+                        GitHubUpdateChecker.downloadAndInstallInApp(
+                            context = context,
+                            release = pending,
+                            onProgress = { pct -> updateDownloadProgress = pct },
+                            onFinished = { ok, msg ->
+                                isDownloadingUpdate = false
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifeObserver)
+
+        onDispose {
+            debounceJob?.cancel()
+            try {
+                context.contentResolver.unregisterContentObserver(observer)
+            } catch (_: Exception) {}
+            lifecycleOwner.lifecycle.removeObserver(lifeObserver)
         }
     }
 
@@ -290,14 +408,15 @@ fun RinoxAppContent(
             isInPipMode = isInPipMode,
             onClose = {
                 activePlaylist = null
-                refreshMedia()
+                refreshMedia(silent = true)
             }
         )
         return
     }
 
-    BackHandler(enabled = openedFolder != null || isSearchActive || activeScreen != 0) {
+    BackHandler(enabled = isSelectionMode || openedFolder != null || isSearchActive || activeScreen != 0) {
         when {
+            isSelectionMode -> clearSelection()
             isSearchActive -> {
                 isSearchActive = false
                 searchQuery = ""
@@ -354,6 +473,7 @@ fun RinoxAppContent(
         }
         return
     }
+
     if (activeScreen == 2) {
         SettingsScreen(
             settings = settings,
@@ -363,11 +483,23 @@ fun RinoxAppContent(
         )
         return
     }
-
     val textColor = if (isDark) Color.White else Color(0xFF111318)
     val subTextColor = if (isDark) Color(0xFF9AA3B2) else Color(0xFF5A6270)
     val chipBg = if (isDark) DarkCard else Color(0xFFEBF0F5)
     val dialogBg = if (isDark) DarkCard else Color.White
+
+    val query = searchQuery.trim()
+    val filteredFolders = remember(folders, query) {
+        if (query.isEmpty()) folders
+        else folders.filter { it.name.contains(query, ignoreCase = true) }
+    }
+    val filteredVideos = remember(allVideos, openedFolder, query) {
+        val baseList = openedFolder?.videos ?: allVideos
+        if (query.isEmpty()) baseList
+        else baseList.filter { it.displayName.contains(query, ignoreCase = true) }
+    }
+    val isShowingVideosList = openedFolder != null || viewMode == BrowserViewMode.FILES || query.isNotEmpty()
+    val totalSelectedCount = selectedVideoPaths.size + selectedFolderPaths.size
 
     Scaffold(
         containerColor = if (isDark) DarkBg else LightBg,
@@ -378,7 +510,55 @@ fun RinoxAppContent(
                     .statusBarsPadding()
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                if (isSearchActive) {
+                if (isSelectionMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .clip(CircleShape)
+                            .background(chipBg)
+                            .border(1.dp, RinoxBlue.copy(alpha = 0.55f), CircleShape)
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = { clearSelection() }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Exit Selection", tint = textColor, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "$totalSelectedCount Selected",
+                            color = textColor,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (activeScreen == 1) {
+                                    val allPaths = privateVideos.map { it.path }.toSet()
+                                    selectedVideoPaths = if (selectedVideoPaths.size == allPaths.size) emptySet() else allPaths
+                                } else if (isShowingVideosList) {
+                                    val allPaths = filteredVideos.map { it.path }.toSet()
+                                    selectedVideoPaths = if (selectedVideoPaths.size == allPaths.size) emptySet() else allPaths
+                                } else {
+                                    val allPaths = filteredFolders.map { it.path }.toSet()
+                                    selectedFolderPaths = if (selectedFolderPaths.size == allPaths.size) emptySet() else allPaths
+                                }
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.SelectAll, contentDescription = "Select All", tint = RinoxBlue, modifier = Modifier.size(21.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                if (totalSelectedCount > 0) showBatchDeleteDialog = true
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = "Delete Selected", tint = Color(0xFFEF5350), modifier = Modifier.size(21.dp))
+                        }
+                    }
+                } else if (isSearchActive) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -428,7 +608,10 @@ fun RinoxAppContent(
                     ) {
                         if (activeScreen == 1 || openedFolder != null) {
                             IconButton(
-                                onClick = { if (activeScreen == 1) activeScreen = 0 else openedFolder = null },
+                                onClick = {
+                                    clearSelection()
+                                    if (activeScreen == 1) activeScreen = 0 else openedFolder = null
+                                },
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = textColor)
@@ -484,7 +667,6 @@ fun RinoxAppContent(
                                 }
                             }
                         }
-
                         IconButton(onClick = { isSearchActive = true }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.Search, contentDescription = "Search", tint = textColor, modifier = Modifier.size(20.dp))
                         }
@@ -559,7 +741,7 @@ fun RinoxAppContent(
             }
         },
         floatingActionButton = {
-            if (activeScreen == 0 && allVideos.isNotEmpty()) {
+            if (activeScreen == 0 && allVideos.isNotEmpty() && !isSelectionMode) {
                 FloatingActionButton(
                     onClick = {
                         val lastPath = settingsManager.getLastPlayedPath()
@@ -625,6 +807,17 @@ fun RinoxAppContent(
                                     isDark = isDark,
                                     accentColor = RinoxBlue,
                                     fields = cardFields,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = selectedVideoPaths.contains(pVid.path),
+                                    onToggleSelect = {
+                                        val next = if (selectedVideoPaths.contains(pVid.path)) selectedVideoPaths - pVid.path else selectedVideoPaths + pVid.path
+                                        selectedVideoPaths = next
+                                        if (next.isEmpty()) isSelectionMode = false
+                                    },
+                                    onEnterSelection = {
+                                        isSelectionMode = true
+                                        selectedVideoPaths = setOf(pVid.path)
+                                    },
                                     onClick = { activePlaylist = privateVideos; activeIndex = idx },
                                     onPlay = { activePlaylist = privateVideos; activeIndex = idx },
                                     onRename = { videoToRename = pVid },
@@ -634,7 +827,7 @@ fun RinoxAppContent(
                                         scope.launch {
                                             if (repository.unhideFromPrivateVault(pVid)) {
                                                 Toast.makeText(context, "Unhidden to Gallery", Toast.LENGTH_SHORT).show()
-                                                refreshMedia()
+                                                refreshMedia(silent = true)
                                             }
                                         }
                                     },
@@ -647,20 +840,9 @@ fun RinoxAppContent(
                     }
                 }
             } else {
-                val query = searchQuery.trim()
-                val filteredFolders = remember(folders, query) {
-                    if (query.isEmpty()) folders
-                    else folders.filter { it.name.contains(query, ignoreCase = true) }
-                }
-                val filteredVideos = remember(allVideos, openedFolder, query) {
-                    val baseList = openedFolder?.videos ?: allVideos
-                    if (query.isEmpty()) baseList
-                    else baseList.filter { it.displayName.contains(query, ignoreCase = true) }
-                }
-
                 if (isLoading && folders.isEmpty() && allVideos.isEmpty()) {
                     CircularProgressIndicator(color = RinoxBlue, modifier = Modifier.align(Alignment.Center))
-                } else if (openedFolder != null || viewMode == BrowserViewMode.FILES || query.isNotEmpty()) {
+                } else if (isShowingVideosList) {
                     if (filteredVideos.isEmpty()) {
                         Text("No videos found", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
                     } else if (layoutMode == BrowserLayoutMode.GRID) {
@@ -679,6 +861,17 @@ fun RinoxAppContent(
                                     accentColor = RinoxBlue,
                                     fields = cardFields,
                                     isGrid = true,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = selectedVideoPaths.contains(video.path),
+                                    onToggleSelect = {
+                                        val next = if (selectedVideoPaths.contains(video.path)) selectedVideoPaths - video.path else selectedVideoPaths + video.path
+                                        selectedVideoPaths = next
+                                        if (next.isEmpty()) isSelectionMode = false
+                                    },
+                                    onEnterSelection = {
+                                        isSelectionMode = true
+                                        selectedVideoPaths = setOf(video.path)
+                                    },
                                     onClick = { activePlaylist = filteredVideos; activeIndex = idx },
                                     onPlay = { activePlaylist = filteredVideos; activeIndex = idx },
                                     onRename = { videoToRename = video },
@@ -698,7 +891,7 @@ fun RinoxAppContent(
                                         scope.launch {
                                             if (repository.moveToPrivateVault(video)) {
                                                 Toast.makeText(context, "Moved to Privacy Vault", Toast.LENGTH_SHORT).show()
-                                                refreshMedia()
+                                                refreshMedia(silent = true)
                                             }
                                         }
                                     },
@@ -722,6 +915,17 @@ fun RinoxAppContent(
                                     accentColor = RinoxBlue,
                                     fields = cardFields,
                                     isGrid = false,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = selectedVideoPaths.contains(video.path),
+                                    onToggleSelect = {
+                                        val next = if (selectedVideoPaths.contains(video.path)) selectedVideoPaths - video.path else selectedVideoPaths + video.path
+                                        selectedVideoPaths = next
+                                        if (next.isEmpty()) isSelectionMode = false
+                                    },
+                                    onEnterSelection = {
+                                        isSelectionMode = true
+                                        selectedVideoPaths = setOf(video.path)
+                                    },
                                     onClick = { activePlaylist = filteredVideos; activeIndex = idx },
                                     onPlay = { activePlaylist = filteredVideos; activeIndex = idx },
                                     onRename = { videoToRename = video },
@@ -741,7 +945,7 @@ fun RinoxAppContent(
                                         scope.launch {
                                             if (repository.moveToPrivateVault(video)) {
                                                 Toast.makeText(context, "Moved to Privacy Vault", Toast.LENGTH_SHORT).show()
-                                                refreshMedia()
+                                                refreshMedia(silent = true)
                                             }
                                         }
                                     },
@@ -767,6 +971,17 @@ fun RinoxAppContent(
                                     isDark = isDark,
                                     accentColor = RinoxBlue,
                                     showFolderDuration = settings.showFolderDuration,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = selectedFolderPaths.contains(folder.path),
+                                    onToggleSelect = {
+                                        val next = if (selectedFolderPaths.contains(folder.path)) selectedFolderPaths - folder.path else selectedFolderPaths + folder.path
+                                        selectedFolderPaths = next
+                                        if (next.isEmpty()) isSelectionMode = false
+                                    },
+                                    onEnterSelection = {
+                                        isSelectionMode = true
+                                        selectedFolderPaths = setOf(folder.path)
+                                    },
                                     onClick = { openedFolder = folder },
                                     onPlayAll = {
                                         if (folder.videos.isNotEmpty()) {
@@ -790,7 +1005,7 @@ fun RinoxAppContent(
                                     onHideFolder = {
                                         settingsManager.toggleExcludedFolder(folder.path)
                                         Toast.makeText(context, "Folder hidden", Toast.LENGTH_SHORT).show()
-                                        refreshMedia()
+                                        refreshMedia(silent = true)
                                     },
                                     onProperties = { folderProperties = folder },
                                     onDeleteFolder = { folderToDelete = folder }
@@ -801,6 +1016,72 @@ fun RinoxAppContent(
                 }
             }
         }
+    }
+    if (showBatchDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteDialog = false },
+            containerColor = dialogBg,
+            title = { Text("Delete Selected Items?", color = textColor, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Are you sure you want to permanently delete $totalSelectedCount selected item(s)?",
+                    color = subTextColor
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBatchDeleteDialog = false
+                    if (activeScreen == 1) {
+                        val targets = privateVideos.filter { selectedVideoPaths.contains(it.path) }
+                        scope.launch {
+                            targets.forEach { repository.deleteVideo(it) }
+                            Toast.makeText(context, "Deleted ${targets.size} private video(s)", Toast.LENGTH_SHORT).show()
+                            clearSelection()
+                            refreshMedia(silent = true)
+                        }
+                    } else if (isShowingVideosList) {
+                        val targets = allVideos.filter { selectedVideoPaths.contains(it.path) }
+                        performBatchDelete(targets)
+                    } else {
+                        val targetFolders = folders.filter { selectedFolderPaths.contains(it.path) }
+                        val allTargetVideos = targetFolders.flatMap { it.videos }
+                        performBatchDelete(allTargetVideos)
+                    }
+                }) {
+                    Text("Delete All", color = Color(0xFFEF5350), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteDialog = false }) {
+                    Text("Cancel", color = Color.Gray)
+                }
+            }
+        )
+    }
+
+    if (isDownloadingUpdate) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = dialogBg,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = RinoxBlue)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Downloading Update...", color = textColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Please wait while Rinox Player downloads the update ($updateDownloadProgress%)", color = subTextColor, fontSize = 13.sp)
+                    LinearProgressIndicator(
+                        progress = { (updateDownloadProgress / 100f).coerceIn(0f, 1f) },
+                        color = RinoxBlue,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {}
+        )
     }
     availableUpdate?.let { rel ->
         AlertDialog(
@@ -815,7 +1096,7 @@ fun RinoxAppContent(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("A new version of Rinox Player is available on GitHub:", color = subTextColor, fontSize = 13.sp)
+                    Text("A new version of Rinox Player is available:", color = subTextColor, fontSize = 13.sp)
                     Text(rel.releaseNotes, color = textColor, fontSize = 12.sp)
                 }
             },
@@ -824,7 +1105,25 @@ fun RinoxAppContent(
                     onClick = {
                         val target = rel
                         availableUpdate = null
-                        GitHubUpdateChecker.downloadAndInstallApk(context, target)
+                        if (!GitHubUpdateChecker.canInstallUnknownApps(context)) {
+                            pendingInstallRelease = target
+                            Toast.makeText(context, "Please allow 'Install unknown apps' first", Toast.LENGTH_LONG).show()
+                            GitHubUpdateChecker.openInstallPermissionSettings(context)
+                        } else {
+                            isDownloadingUpdate = true
+                            updateDownloadProgress = 0
+                            scope.launch {
+                                GitHubUpdateChecker.downloadAndInstallInApp(
+                                    context = context,
+                                    release = target,
+                                    onProgress = { pct -> updateDownloadProgress = pct },
+                                    onFinished = { _, msg ->
+                                        isDownloadingUpdate = false
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                )
+                            }
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
                 ) {
@@ -838,7 +1137,6 @@ fun RinoxAppContent(
             }
         )
     }
-
     if (showViewSortDialog) {
         ViewAndSortDialog(
             currentViewMode = viewMode,
@@ -878,7 +1176,7 @@ fun RinoxAppContent(
                 scope.launch {
                     if (repository.renameVideo(vid, newName)) {
                         Toast.makeText(context, "Renamed successfully", Toast.LENGTH_SHORT).show()
-                        refreshMedia()
+                        refreshMedia(silent = true)
                     } else {
                         Toast.makeText(context, "Rename failed", Toast.LENGTH_SHORT).show()
                     }
@@ -899,7 +1197,7 @@ fun RinoxAppContent(
                     Toast.makeText(context, "Copying...", Toast.LENGTH_SHORT).show()
                     if (repository.copyVideoToFolder(vid, targetDir)) {
                         Toast.makeText(context, "Copied to ${targetDir.name}", Toast.LENGTH_SHORT).show()
-                        refreshMedia()
+                        refreshMedia(silent = true)
                     } else {
                         Toast.makeText(context, "Copy failed", Toast.LENGTH_SHORT).show()
                     }
@@ -907,6 +1205,7 @@ fun RinoxAppContent(
             }
         )
     }
+
     videoToMove?.let { vid ->
         TargetFolderPickerDialog(
             title = "Move Video to...",
@@ -918,7 +1217,7 @@ fun RinoxAppContent(
                 scope.launch {
                     if (repository.moveVideoToFolder(vid, targetDir)) {
                         Toast.makeText(context, "Moved to ${targetDir.name}", Toast.LENGTH_SHORT).show()
-                        refreshMedia()
+                        refreshMedia(silent = true)
                     } else {
                         Toast.makeText(context, "Move failed", Toast.LENGTH_SHORT).show()
                     }
@@ -926,7 +1225,6 @@ fun RinoxAppContent(
             }
         )
     }
-
     videoToDelete?.let { vid ->
         AlertDialog(
             onDismissRequest = { videoToDelete = null },
@@ -937,12 +1235,7 @@ fun RinoxAppContent(
                 TextButton(onClick = {
                     val target = vid
                     videoToDelete = null
-                    scope.launch {
-                        if (repository.deleteVideo(target)) {
-                            Toast.makeText(context, "Deleted", Toast.LENGTH_SHORT).show()
-                            refreshMedia()
-                        }
-                    }
+                    performBatchDelete(listOf(target))
                 }) { Text("Delete", color = Color(0xFFEF5350), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
@@ -960,7 +1253,7 @@ fun RinoxAppContent(
                 "Size" to FormatUtils.formatSize(vid.sizeBytes),
                 "Duration" to FormatUtils.formatDuration(vid.durationMs),
                 "Resolution" to "${vid.width} x ${vid.height} (${vid.resolutionLabel})",
-                "Frame Rate" to "${vid.fps} FPS",
+                "Frame Rate" to vid.formattedFps,
                 "Format" to vid.mimeType
             ),
             isDark = isDark,
@@ -980,7 +1273,7 @@ fun RinoxAppContent(
                 scope.launch {
                     if (repository.renameFolder(fld, newName)) {
                         Toast.makeText(context, "Folder renamed", Toast.LENGTH_SHORT).show()
-                        refreshMedia()
+                        refreshMedia(silent = true)
                     } else {
                         Toast.makeText(context, "Folder rename failed", Toast.LENGTH_SHORT).show()
                     }
@@ -988,6 +1281,7 @@ fun RinoxAppContent(
             }
         )
     }
+
     folderToCopy?.let { fld ->
         TargetFolderPickerDialog(
             title = "Copy Folder '${fld.name}' to...",
@@ -1000,7 +1294,7 @@ fun RinoxAppContent(
                     Toast.makeText(context, "Copying folder...", Toast.LENGTH_SHORT).show()
                     if (repository.copyFolderTo(fld, targetDir)) {
                         Toast.makeText(context, "Folder copied", Toast.LENGTH_SHORT).show()
-                        refreshMedia()
+                        refreshMedia(silent = true)
                     }
                 }
             }
@@ -1018,7 +1312,7 @@ fun RinoxAppContent(
                 scope.launch {
                     if (repository.moveFolderTo(fld, targetDir)) {
                         Toast.makeText(context, "Folder moved", Toast.LENGTH_SHORT).show()
-                        refreshMedia()
+                        refreshMedia(silent = true)
                     }
                 }
             }
@@ -1035,12 +1329,7 @@ fun RinoxAppContent(
                 TextButton(onClick = {
                     val target = fld
                     folderToDelete = null
-                    scope.launch {
-                        if (repository.deleteFolder(target)) {
-                            Toast.makeText(context, "Folder deleted", Toast.LENGTH_SHORT).show()
-                            refreshMedia()
-                        }
-                    }
+                    performBatchDelete(target.videos)
                 }) { Text("Delete All", color = Color(0xFFEF5350), fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
