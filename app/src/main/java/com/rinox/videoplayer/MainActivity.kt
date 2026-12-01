@@ -22,6 +22,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -38,12 +39,14 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -146,6 +149,7 @@ class MainActivity : ComponentActivity() {
         isInPipModeState = isInPictureInPictureMode
     }
 }
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RinoxAppContent(
     settingsManager: SettingsManager,
@@ -226,6 +230,7 @@ fun RinoxAppContent(
     var allVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var privateVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
+    var isManualRefreshing by remember { mutableStateOf(false) }
 
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedVideoPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -255,10 +260,12 @@ fun RinoxAppContent(
         selectedFolderPaths = emptySet()
     }
 
-    fun refreshMedia(silent: Boolean = false) {
+    fun refreshMedia(silent: Boolean = false, userPullRefresh: Boolean = false) {
         if (!hasPermission) return
         scope.launch {
-            if (!silent && folders.isEmpty() && allVideos.isEmpty()) isLoading = true
+            if (userPullRefresh) isManualRefreshing = true
+            else if (!silent && folders.isEmpty() && allVideos.isEmpty()) isLoading = true
+
             val (loadedFolders, loadedVideos) = repository.loadAllMedia(
                 settings = settings,
                 settingsManager = settingsManager,
@@ -272,7 +279,9 @@ fun RinoxAppContent(
                 openedFolder = loadedFolders.find { it.path == openedFolder?.path }
             }
             privateVideos = repository.loadPrivateVideos()
+            if (userPullRefresh) delay(350L)
             isLoading = false
+            isManualRefreshing = false
         }
     }
 
@@ -351,7 +360,7 @@ fun RinoxAppContent(
                             context = context,
                             release = pending,
                             onProgress = { pct -> updateDownloadProgress = pct },
-                            onFinished = { ok, msg ->
+                            onFinished = { _, msg ->
                                 isDownloadingUpdate = false
                                 Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
@@ -478,7 +487,7 @@ fun RinoxAppContent(
         SettingsScreen(
             settings = settings,
             onUpdateSettings = onSettingsUpdated,
-            onRescanLibrary = { refreshMedia() },
+            onRescanLibrary = { refreshMedia(userPullRefresh = true) },
             onBack = { activeScreen = 0 }
         )
         return
@@ -667,6 +676,7 @@ fun RinoxAppContent(
                                 }
                             }
                         }
+
                         IconButton(onClick = { isSearchActive = true }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.Search, contentDescription = "Search", tint = textColor, modifier = Modifier.size(20.dp))
                         }
@@ -760,7 +770,9 @@ fun RinoxAppContent(
             }
         }
     ) { innerPadding ->
-        Box(
+        PullToRefreshBox(
+            isRefreshing = isManualRefreshing,
+            onRefresh = { refreshMedia(userPullRefresh = true) },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -1015,6 +1027,40 @@ fun RinoxAppContent(
                     }
                 }
             }
+
+            AnimatedVisibility(
+                visible = isManualRefreshing,
+                enter = fadeIn() + slideInVertically { -it },
+                exit = fadeOut() + slideOutVertically { -it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = dialogBg,
+                    shadowElevation = 6.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, RinoxBlue.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = RinoxBlue,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Refreshing library...",
+                            color = textColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
     }
     if (showBatchDeleteDialog) {
@@ -1137,6 +1183,7 @@ fun RinoxAppContent(
             }
         )
     }
+
     if (showViewSortDialog) {
         ViewAndSortDialog(
             currentViewMode = viewMode,
@@ -1164,7 +1211,6 @@ fun RinoxAppContent(
             }
         )
     }
-
     videoToRename?.let { vid ->
         RenameItemDialog(
             title = "Rename Video",
@@ -1225,6 +1271,7 @@ fun RinoxAppContent(
             }
         )
     }
+
     videoToDelete?.let { vid ->
         AlertDialog(
             onDismissRequest = { videoToDelete = null },
@@ -1261,7 +1308,6 @@ fun RinoxAppContent(
             onDismiss = { videoProperties = null }
         )
     }
-
     folderToRename?.let { fld ->
         RenameItemDialog(
             title = "Rename Folder",
