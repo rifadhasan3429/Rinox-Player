@@ -1,6 +1,7 @@
 package com.rinox.videoplayer.data
 
 import android.net.Uri
+import java.util.Locale
 
 data class AppSettings(
     val isDarkTheme: Boolean = true,
@@ -41,7 +42,7 @@ data class VideoItem(
     val height: Int,
     val dateAddedSec: Long,
     val mimeType: String,
-    val fps: Int = 30,
+    val fps: Double? = null,
     val isWatched: Boolean = false,
     val isPrivate: Boolean = false,
     val lastPositionMs: Long = 0L
@@ -55,6 +56,18 @@ data class VideoItem(
             width >= 854 || height >= 480 -> "480p"
             width > 0 -> "${height}p"
             else -> "HD"
+        }
+
+    val formattedFps: String
+        get() {
+            val value = fps ?: return "Unknown"
+            if (value <= 0.0 || value > 240.0) return "Unknown"
+            val rounded = kotlin.math.round(value)
+            return if (kotlin.math.abs(value - rounded) < 0.05) {
+                "${rounded.toInt()} FPS"
+            } else {
+                String.format(Locale.US, "%.2f FPS", value)
+            }
         }
 
     val watchProgressFraction: Float
