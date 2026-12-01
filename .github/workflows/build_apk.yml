@@ -27,24 +27,32 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Generate Release Keystore
+      - name: Decode Persistent Release Keystore
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          keytool -genkey -v -keystore app/release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias "$KEY_ALIAS" -storepass "$KEY_PASSWORD" -keypass "$KEY_PASSWORD" -dname "CN=RinoxPlayer, OU=Dev, O=Rinox, L=Dhaka, S=Dhaka, C=BD"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > app/release.jks
+          else
+            echo "WARNING: KEYSTORE_BASE64 secret not found! Generating temporary keystore."
+            keytool -genkey -v -keystore app/release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias "$KEY_ALIAS" -storepass "$KEY_PASSWORD" -keypass "$KEY_PASSWORD" -dname "CN=RinoxPlayer, OU=Dev, O=Rinox, L=Dhaka, S=Dhaka, C=BD"
+          fi
 
       - name: Build Release APKs
         env:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          APP_VERSION_CODE: ${{ github.run_number }}
+          APP_VERSION_NAME: 1.0.${{ github.run_number }}
         run: gradle assembleRelease --stacktrace
 
       - name: Prepare Split Release APKs
         run: |
           mkdir -p release_apks
-          cp app/build/outputs/apk/release/*arm64-v8a*.apk release_apks/Rinox-Player-v1.0.0-arm64-v8a.apk
-          cp app/build/outputs/apk/release/*armeabi-v7a*.apk release_apks/Rinox-Player-v1.0.0-armeabi-v7a.apk
+          cp app/build/outputs/apk/release/*arm64-v8a*.apk release_apks/Rinox-Player-v1.0.${{ github.run_number }}-arm64-v8a.apk
+          cp app/build/outputs/apk/release/*armeabi-v7a*.apk release_apks/Rinox-Player-v1.0.${{ github.run_number }}-armeabi-v7a.apk
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
@@ -53,11 +61,11 @@ jobs:
           name: Rinox Player v1.0.${{ github.run_number }} (Offline Pro)
           body: |
             ### Rinox Player - Official Release
-            - **`Rinox-Player-v1.0.0-arm64-v8a.apk`**: For modern 64-bit Android phones (Recommended)
-            - **`Rinox-Player-v1.0.0-armeabi-v7a.apk`**: For older 32-bit Android phones
+            - **`Rinox-Player-v1.0.${{ github.run_number }}-arm64-v8a.apk`**: For modern 64-bit Android phones (Recommended)
+            - **`Rinox-Player-v1.0.${{ github.run_number }}-armeabi-v7a.apk`**: For older 32-bit Android phones
             - **LibVLC All-In-One FFmpeg Engine + 10-Band Audio Equalizer**
             - **Zero-Load Instant Cache, PiP Mode & Smart Portrait/Landscape**
             - *Crafted by Rifad Hasan*
           files: |
-            release_apks/Rinox-Player-v1.0.0-arm64-v8a.apk
-            release_apks/Rinox-Player-v1.0.0-armeabi-v7a.apk
+            release_apks/Rinox-Player-v1.0.${{ github.run_number }}-arm64-v8a.apk
+            release_apks/Rinox-Player-v1.0.${{ github.run_number }}-armeabi-v7a.apk
