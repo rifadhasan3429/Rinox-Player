@@ -86,6 +86,7 @@ import androidx.media3.ui.SubtitleView
 import com.rinox.videoplayer.data.AppSettings
 import com.rinox.videoplayer.data.SettingsManager
 import com.rinox.videoplayer.data.VideoItem
+import com.rinox.videoplayer.player.BackgroundAudioService
 import com.rinox.videoplayer.player.RinoxPlayerEngine
 import com.rinox.videoplayer.player.TrackInfoItem
 import com.rinox.videoplayer.ui.theme.DarkCard
@@ -149,7 +150,6 @@ fun VideoPlayerScreen(
 
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
     var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
-
     var customSubUri by remember { mutableStateOf<Uri?>(null) }
     var customSubName by remember { mutableStateOf<String?>(null) }
     var dynamicSubSizeSp by remember { mutableFloatStateOf(settings.subFontSize.toFloat().coerceIn(10f, 54f)) }
@@ -159,6 +159,9 @@ fun VideoPlayerScreen(
     var subBottomPaddingFraction by remember { mutableFloatStateOf(0.08f) }
     var subEmbeddedStylesEnabled by remember { mutableStateOf(false) }
     var subSyncOffsetMs by remember { mutableLongStateOf(0L) }
+    var subOffsetX by remember { mutableFloatStateOf(0f) }
+    var subOffsetY by remember { mutableFloatStateOf(0f) }
+
     val subPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
@@ -171,6 +174,7 @@ fun VideoPlayerScreen(
             Toast.makeText(context, "Subtitle Loaded: $customSubName", Toast.LENGTH_SHORT).show()
         }
     }
+
     val aspectModes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit",
         AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretch",
@@ -205,7 +209,6 @@ fun VideoPlayerScreen(
     var selectedEqPreset by remember { mutableIntStateOf(-1) }
     var audioTracks by remember { mutableStateOf<List<TrackInfoItem>>(emptyList()) }
     var subTracks by remember { mutableStateOf<List<TrackInfoItem>>(emptyList()) }
-
     fun captureScreenshot() {
         try {
             val bmp = textureViewRef?.bitmap
@@ -225,6 +228,7 @@ fun VideoPlayerScreen(
             Toast.makeText(context, "Screenshot failed", Toast.LENGTH_SHORT).show()
         }
     }
+
     LaunchedEffect(controlsVisible, isLocked, isInPipMode) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowInsetsControllerCompat(window, window.decorView)
@@ -260,7 +264,6 @@ fun VideoPlayerScreen(
             showResumeBanner = false
         }
     }
-
     DisposableEffect(Unit) {
         val mediaSession = MediaSession(context, "RinoxPlayerMediaGuard").apply {
             setCallback(object : MediaSession.Callback() {
@@ -301,8 +304,10 @@ fun VideoPlayerScreen(
             } catch (_: Exception) {}
         }
     }
+
     LaunchedEffect(currentVideo.path) {
         zoomScale = 1f; panX = 0f; panY = 0f
+        subOffsetX = 0f; subOffsetY = 0f
         customSubUri = null; customSubName = null
         playbackErrorMessage = null
         abPointAMs = -1L; abPointBMs = -1L
@@ -317,7 +322,6 @@ fun VideoPlayerScreen(
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
-
     LaunchedEffect(isLocked, lockIconVisible) {
         if (isLocked && lockIconVisible) {
             delay(2000L)
@@ -331,26 +335,40 @@ fun VideoPlayerScreen(
             WindowCompat.setDecorFitsSystemWindows(window, false)
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+        BackgroundAudioService.activeEngineRef = engine
+        BackgroundAudioService.onServiceStopPlayback = {
+            isPlaying = false
+        }
         onDispose {
             if (window != null) {
                 val controller = WindowInsetsControllerCompat(window, window.decorView)
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
+            BackgroundAudioService.stop(context)
+            BackgroundAudioService.activeEngineRef = null
+            BackgroundAudioService.onServiceStopPlayback = null
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activePlayer = null
             engine.release()
         }
     }
 
-    DisposableEffect(lifecycleOwner, backgroundPlayEnabled) {
+    DisposableEffect(lifecycleOwner, backgroundPlayEnabled, currentVideo.displayName) {
         val observer = LifecycleEventObserver { _, event ->
             val inPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 activity?.isInPictureInPictureMode == true
             } else false
-            if (event == Lifecycle.Event.ON_STOP && !backgroundPlayEnabled && !inPip) {
-                activePlayer?.pause()
-                isPlaying = false
+
+            if (event == Lifecycle.Event.ON_STOP && !inPip) {
+                if (backgroundPlayEnabled && activePlayer?.isPlaying == true) {
+                    BackgroundAudioService.start(context, currentVideo.displayName)
+                } else if (!backgroundPlayEnabled) {
+                    activePlayer?.pause()
+                    isPlaying = false
+                }
+            } else if (event == Lifecycle.Event.ON_START) {
+                BackgroundAudioService.stop(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -415,7 +433,6 @@ fun VideoPlayerScreen(
         settingsManager.markVideoWatched(currentVideo.path)
         settingsManager.saveLastPlayedPath(currentVideo.path)
     }
-
     LaunchedEffect(currentVideo.path) {
         val posPrefs = context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
         var lastSavedTick = 0L
@@ -465,6 +482,7 @@ fun VideoPlayerScreen(
             rightPanelVisible -> rightPanelVisible = false
             isLocked -> lockIconVisible = true
             else -> {
+                BackgroundAudioService.stop(context)
                 activePlayer = null
                 engine.release()
                 onClose()
@@ -517,7 +535,33 @@ fun VideoPlayerScreen(
                     )
                 }
                 textureViewRef = textureView
-                val subtitleView = SubtitleView(ctx).apply {
+                aspectFrame.addView(textureView)
+                aspectFrame
+            },
+            update = { aspectFrame ->
+                aspectFrame.setAspectRatio(boundAspect)
+                aspectFrame.resizeMode = boundResizeMode
+                if (boundPlayer != null && aspectFrame.getTag(Int.MAX_VALUE) !== boundPlayer) {
+                    val tv = aspectFrame.getChildAt(0) as? TextureView
+                    if (tv != null) {
+                        textureViewRef = tv
+                        boundPlayer.setVideoTextureView(tv)
+                    }
+                    aspectFrame.setTag(Int.MAX_VALUE, boundPlayer)
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = zoomScale
+                    scaleY = zoomScale
+                    translationX = panX
+                    translationY = panY
+                }
+        )
+        AndroidView(
+            factory = { ctx ->
+                SubtitleView(ctx).apply {
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
@@ -538,56 +582,40 @@ fun VideoPlayerScreen(
                     )
                     setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, boundSubSize)
                 }
-                aspectFrame.addView(textureView)
-                FrameLayout(ctx).apply {
-                    addView(aspectFrame)
-                    addView(subtitleView)
-                    tag = Triple(aspectFrame, textureView, subtitleView)
-                }
             },
-            update = { root ->
-                @Suppress("UNCHECKED_CAST")
-                val triple = root.tag as? Triple<AspectRatioFrameLayout, TextureView, SubtitleView>
-                if (triple != null) {
-                    val (aspectFrame, textureView, subtitleView) = triple
-                    textureViewRef = textureView
-                    aspectFrame.setAspectRatio(boundAspect)
-                    aspectFrame.resizeMode = boundResizeMode
-                    subtitleView.setApplyEmbeddedStyles(boundEmbedded)
-                    subtitleView.setApplyEmbeddedFontSizes(boundEmbedded)
-                    subtitleView.setBottomPaddingFraction(boundSubPadding)
-                    subtitleView.setStyle(
-                        CaptionStyleCompat(
-                            subColorInt,
-                            subBgColorInt,
-                            AndroidColor.TRANSPARENT,
-                            subEdgeType,
-                            AndroidColor.BLACK,
-                            null
-                        )
+            update = { subtitleView ->
+                subtitleView.setApplyEmbeddedStyles(boundEmbedded)
+                subtitleView.setApplyEmbeddedFontSizes(boundEmbedded)
+                subtitleView.setBottomPaddingFraction(boundSubPadding)
+                subtitleView.setStyle(
+                    CaptionStyleCompat(
+                        subColorInt,
+                        subBgColorInt,
+                        AndroidColor.TRANSPARENT,
+                        subEdgeType,
+                        AndroidColor.BLACK,
+                        null
                     )
-                    subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, boundSubSize)
-                    if (boundPlayer != null && root.getTag(Int.MAX_VALUE) !== boundPlayer) {
-                        boundPlayer.setVideoTextureView(textureView)
-                        boundPlayer.addListener(object : Player.Listener {
-                            override fun onCues(cueGroup: CueGroup) {
-                                subtitleView.setCues(cueGroup.cues)
-                            }
-                        })
-                        subtitleView.setCues(boundPlayer.currentCues.cues)
-                        root.setTag(Int.MAX_VALUE, boundPlayer)
-                    }
+                )
+                subtitleView.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, boundSubSize)
+                if (boundPlayer != null && subtitleView.getTag(Int.MAX_VALUE) !== boundPlayer) {
+                    boundPlayer.addListener(object : Player.Listener {
+                        override fun onCues(cueGroup: CueGroup) {
+                            subtitleView.setCues(cueGroup.cues)
+                        }
+                    })
+                    subtitleView.setCues(boundPlayer.currentCues.cues)
+                    subtitleView.setTag(Int.MAX_VALUE, boundPlayer)
                 }
             },
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = zoomScale
-                    scaleY = zoomScale
-                    translationX = panX
-                    translationY = panY
+                    translationX = subOffsetX
+                    translationY = subOffsetY
                 }
         )
+
         if (nightModeEnabled) {
             Box(
                 modifier = Modifier
@@ -604,7 +632,6 @@ fun VideoPlayerScreen(
                     }
             )
         }
-
         if (!isLocked && !isInPipMode) {
             Box(
                 modifier = Modifier
@@ -613,10 +640,21 @@ fun VideoPlayerScreen(
                         detectTransformGestures { centroid, pan, zoom, _ ->
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
-                            if (centroid.y > h * 0.72f && abs(zoomScale - 1f) <= 0.05f && zoom != 1f) {
-                                dynamicSubSizeSp = (dynamicSubSizeSp * zoom).coerceIn(10f, 54f)
+                            val subCenterY = (h * (1f - effectiveSubPadding)) + subOffsetY
+                            val subCenterX = (w / 2f) + subOffsetX
+                            val isTouchingSubtitleArea = abs(centroid.y - subCenterY) < (h * 0.16f) &&
+                                    abs(centroid.x - subCenterX) < (w * 0.42f)
+
+                            if (isTouchingSubtitleArea && abs(zoomScale - 1f) <= 0.05f) {
                                 isTapSeekHud = false
-                                hudText = "Subtitle Size: ${dynamicSubSizeSp.roundToInt()}sp"
+                                if (zoom != 1f) {
+                                    dynamicSubSizeSp = (dynamicSubSizeSp * zoom).coerceIn(10f, 54f)
+                                    hudText = "Subtitle Size: ${dynamicSubSizeSp.roundToInt()}sp"
+                                } else if (pan.x != 0f || pan.y != 0f) {
+                                    subOffsetX = (subOffsetX + pan.x).coerceIn(-w * 0.42f, w * 0.42f)
+                                    subOffsetY = (subOffsetY + pan.y).coerceIn(-h * 0.75f, h * 0.12f)
+                                    hudText = "Subtitle Position"
+                                }
                             } else if (zoom != 1f || abs(zoomScale - 1f) > 0.02f) {
                                 val oldScale = zoomScale
                                 val newScale = (oldScale * zoom).coerceIn(0.5f, 4.0f)
@@ -805,7 +843,6 @@ fun VideoPlayerScreen(
                 )
             }
         }
-
         AnimatedVisibility(
             visible = isLocked && lockIconVisible && !isInPipMode,
             enter = fadeIn(),
@@ -823,6 +860,7 @@ fun VideoPlayerScreen(
                 Icon(Icons.Rounded.Lock, contentDescription = "Unlock", tint = Color.White, modifier = Modifier.size(18.dp))
             }
         }
+
         AnimatedVisibility(
             visible = controlsVisible && !isLocked && !isInPipMode,
             enter = fadeIn(),
@@ -841,7 +879,12 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = { activePlayer = null; engine.release(); onClose() },
+                            onClick = {
+                                BackgroundAudioService.stop(context)
+                                activePlayer = null
+                                engine.release()
+                                onClose()
+                            },
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(22.dp))
@@ -1297,7 +1340,13 @@ fun VideoPlayerScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { playbackErrorMessage = null; activePlayer = null; engine.release(); onClose() }) {
+                TextButton(onClick = {
+                    playbackErrorMessage = null
+                    BackgroundAudioService.stop(context)
+                    activePlayer = null
+                    engine.release()
+                    onClose()
+                }) {
                     Text("Close", color = Color(0xFFEF5350))
                 }
             }
@@ -1479,7 +1528,7 @@ fun VideoPlayerScreen(
                         onClick = {
                             showSubDialog = false
                             try {
-                                val subSiteUrl = "https://" + "opensubtitles.org"
+                                val subSiteUrl = "https://" + "opensubtitles." + "org"
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(subSiteUrl))
                                 context.startActivity(intent)
                             } catch (_: Exception) {}
