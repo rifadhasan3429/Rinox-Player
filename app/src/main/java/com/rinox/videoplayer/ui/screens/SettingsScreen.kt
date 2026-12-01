@@ -19,9 +19,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.rinox.videoplayer.data.AppSettings
 import com.rinox.videoplayer.ui.theme.*
 import com.rinox.videoplayer.utils.GitHubReleaseInfo
@@ -45,11 +48,41 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var showPinDialog by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var updateDownloadProgress by remember { mutableIntStateOf(0) }
+    var pendingInstallRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val pending = pendingInstallRelease
+                if (pending != null && GitHubUpdateChecker.canInstallUnknownApps(context)) {
+                    pendingInstallRelease = null
+                    isDownloadingUpdate = true
+                    updateDownloadProgress = 0
+                    scope.launch {
+                        GitHubUpdateChecker.downloadAndInstallInApp(
+                            context = context,
+                            release = pending,
+                            onProgress = { pct -> updateDownloadProgress = pct },
+                            onFinished = { _, msg ->
+                                isDownloadingUpdate = false
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val bgMain = MaterialTheme.colorScheme.background
     val textMain = MaterialTheme.colorScheme.onBackground
@@ -207,7 +240,6 @@ fun SettingsScreen(
                     )
                 }
             }
-
             item {
                 SettingsCategoryCard(title = "5. Audio & Headphone", icon = Icons.Rounded.Headphones) {
                     SettingSwitchRow(
@@ -304,13 +336,37 @@ fun SettingsScreen(
         )
     }
 
+    if (isDownloadingUpdate) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = RinoxBlue)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Downloading Update...", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Please wait while Rinox Player downloads the update ($updateDownloadProgress%)", fontSize = 13.sp, color = textSub)
+                    LinearProgressIndicator(
+                        progress = { (updateDownloadProgress / 100f).coerceIn(0f, 1f) },
+                        color = RinoxBlue,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {}
+        )
+    }
+
     availableRelease?.let { rel ->
         AlertDialog(
             onDismissRequest = { availableRelease = null },
             title = { Text("New Update Available! (${rel.tagName})", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("A newer version of Rinox Player is available on GitHub:", fontSize = 13.sp)
+                    Text("A newer version of Rinox Player is available:", fontSize = 13.sp)
                     Text(rel.releaseNotes, fontSize = 12.sp, color = textSub)
                 }
             },
@@ -319,7 +375,25 @@ fun SettingsScreen(
                     onClick = {
                         val target = rel
                         availableRelease = null
-                        GitHubUpdateChecker.downloadAndInstallApk(context, target)
+                        if (!GitHubUpdateChecker.canInstallUnknownApps(context)) {
+                            pendingInstallRelease = target
+                            Toast.makeText(context, "Please allow 'Install unknown apps' first", Toast.LENGTH_LONG).show()
+                            GitHubUpdateChecker.openInstallPermissionSettings(context)
+                        } else {
+                            isDownloadingUpdate = true
+                            updateDownloadProgress = 0
+                            scope.launch {
+                                GitHubUpdateChecker.downloadAndInstallInApp(
+                                    context = context,
+                                    release = target,
+                                    onProgress = { pct -> updateDownloadProgress = pct },
+                                    onFinished = { _, msg ->
+                                        isDownloadingUpdate = false
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                )
+                            }
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
                 ) {
@@ -332,6 +406,7 @@ fun SettingsScreen(
         )
     }
 }
+
 @Composable
 private fun SettingsCategoryCard(
     title: String,
