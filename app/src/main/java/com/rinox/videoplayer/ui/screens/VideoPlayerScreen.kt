@@ -1342,7 +1342,7 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SPEED
                         }
                     }
-                                        PlayerRightSheet.AUDIO -> {
+                    PlayerRightSheet.AUDIO -> {
                         if (audioTracks.isEmpty()) {
                             SelectableOptionRow(
                                 label = "Default Audio Track",
@@ -1366,7 +1366,6 @@ fun VideoPlayerScreen(
                         }
                     }
 
-
                     PlayerRightSheet.SPEED -> {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { spd ->
                             SelectableOptionRow(
@@ -1380,7 +1379,6 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-
                     PlayerRightSheet.SLEEP -> {
                         listOf(0 to "Off", 15 to "15 Minutes", 30 to "30 Minutes", 45 to "45 Minutes", 60 to "60 Minutes").forEach { (mins, label) ->
                             SelectableOptionRow(
@@ -1459,7 +1457,7 @@ fun VideoPlayerScreen(
                                 activeRightSheet = PlayerRightSheet.NONE
                             }
                         )
-                                                subTracks.forEach { tr ->
+                        subTracks.forEach { tr ->
                             SelectableOptionRow(
                                 label = tr.label,
                                 selected = !subtitlesDisabled && tr.isSelected,
@@ -1472,7 +1470,8 @@ fun VideoPlayerScreen(
                                     activeRightSheet = PlayerRightSheet.NONE
                                 }
                             )
-
+                        }
+                    }
                     PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(
@@ -1601,7 +1600,6 @@ fun VideoPlayerScreen(
         )
     }
 }
-}  
 
 @Composable
 private fun IsolatedPlayerSeekBar(
