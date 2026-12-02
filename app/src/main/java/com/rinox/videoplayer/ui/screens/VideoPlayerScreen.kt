@@ -621,7 +621,7 @@ fun VideoPlayerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0x55FF6D00))
+                    .background(Color(0x26FF9E40))
             )
         }
         if (isLocked && !isInPipMode) {
@@ -1342,7 +1342,7 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SPEED
                         }
                     }
-                    PlayerRightSheet.AUDIO -> {
+                                        PlayerRightSheet.AUDIO -> {
                         if (audioTracks.isEmpty()) {
                             SelectableOptionRow(
                                 label = "Default Audio Track",
@@ -1356,13 +1356,16 @@ fun VideoPlayerScreen(
                                     selected = tr.isSelected,
                                     onClick = {
                                         engine.selectTrack(C.TRACK_TYPE_AUDIO, tr.groupIndex, tr.trackIndex)
-                                        audioTracks = engine.getAudioTracks()
+                                        audioTracks = audioTracks.map {
+                                            it.copy(isSelected = it.groupIndex == tr.groupIndex && it.trackIndex == tr.trackIndex)
+                                        }
                                         activeRightSheet = PlayerRightSheet.NONE
                                     }
                                 )
                             }
                         }
                     }
+
 
                     PlayerRightSheet.SPEED -> {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { spd ->
@@ -1456,19 +1459,21 @@ fun VideoPlayerScreen(
                                 activeRightSheet = PlayerRightSheet.NONE
                             }
                         )
-                        subTracks.forEach { tr ->
+                                                subTracks.forEach { tr ->
                             SelectableOptionRow(
                                 label = tr.label,
                                 selected = !subtitlesDisabled && tr.isSelected,
                                 onClick = {
                                     subtitlesDisabled = false
                                     engine.selectTrack(C.TRACK_TYPE_TEXT, tr.groupIndex, tr.trackIndex)
-                                    subTracks = engine.getSubtitleTracks()
+                                    subTracks = subTracks.map {
+                                        it.copy(isSelected = it.groupIndex == tr.groupIndex && it.trackIndex == tr.trackIndex)
+                                    }
                                     activeRightSheet = PlayerRightSheet.NONE
                                 }
                             )
                         }
-                    }
+
                     PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(
