@@ -1472,7 +1472,6 @@ fun VideoPlayerScreen(
                                     activeRightSheet = PlayerRightSheet.NONE
                                 }
                             )
-                        }
 
                     PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
