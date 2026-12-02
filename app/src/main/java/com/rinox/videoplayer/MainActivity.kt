@@ -296,15 +296,22 @@ fun RinoxAppContent(
             refreshMedia(silent = true)
         }
     }
-val pullRefreshConnection = remember {
+    val pullRefreshConnection = remember {
+        var accumulatedPull = 0f
         object : NestedScrollConnection {
             override fun onPostScroll(
                 consumed: Offset,
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
-                if (source == NestedScrollSource.Drag && available.y > 55f && !isManualRefreshing && !isSelectionMode) {
-                    refreshMedia(userPullRefresh = true)
+                if (source == NestedScrollSource.Drag && available.y > 0f && !isManualRefreshing && !isSelectionMode) {
+                    accumulatedPull += available.y
+                    if (accumulatedPull > 95f) {
+                        accumulatedPull = 0f
+                        refreshMedia(userPullRefresh = true)
+                    }
+                } else {
+                    accumulatedPull = 0f
                 }
                 return Offset.Zero
             }
