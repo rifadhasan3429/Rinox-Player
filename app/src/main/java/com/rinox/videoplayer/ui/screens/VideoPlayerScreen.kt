@@ -1674,8 +1674,7 @@ private fun SelectableOptionRow(
             )
         }
     }
-}
-
+    
 @Composable
 private fun MxRoundCircleButton(
     icon: ImageVector,
