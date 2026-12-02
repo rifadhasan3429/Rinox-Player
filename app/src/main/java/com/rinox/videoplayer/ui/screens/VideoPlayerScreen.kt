@@ -1602,6 +1602,7 @@ fun VideoPlayerScreen(
         )
     }
 }
+}  
 
 @Composable
 private fun IsolatedPlayerSeekBar(
