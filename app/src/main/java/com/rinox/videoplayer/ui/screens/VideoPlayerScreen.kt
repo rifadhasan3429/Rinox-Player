@@ -40,6 +40,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -205,6 +207,9 @@ fun VideoPlayerScreen(
     var showAiTranslateDialog by remember { mutableStateOf(false) }
     var isTranslatingSub by remember { mutableStateOf(false) }
     var translateProgressPct by remember { mutableIntStateOf(0) }
+    var isAiPillMinimized by remember { mutableStateOf(false) }
+    var aiPillOffsetX by remember { mutableFloatStateOf(0f) }
+    var aiPillOffsetY by remember { mutableFloatStateOf(0f) }
     var activeLocalSubFile by remember { mutableStateOf<File?>(null) }
 
     var isLocked by remember { mutableStateOf(false) }
@@ -2060,92 +2065,220 @@ fun VideoPlayerScreen(
             }
         }
         }
-            if (showAiTranslateDialog) {
+                if (showAiTranslateDialog) {
         var targetLang by remember { mutableStateOf("bn") }
         val sourceSub = remember(activeLocalSubFile, currentVideo.path) { findMatchingExternalSubFile() }
 
-        Dialog(
-            onDismissRequest = { if (!isTranslatingSub) showAiTranslateDialog = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            Column(
+        if (isTranslatingSub && isAiPillMinimized) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.88f)
-                    .heightIn(max = 420.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xF5111622))
-                    .border(1.dp, RinoxCyan.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(16.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Translate, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("AI Subtitle Translation", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { if (!isTranslatingSub) showAiTranslateDialog = false }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.Gray, modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                if (sourceSub == null) {
-                    Text(
-                        text = "First download an online subtitle or open an .srt subtitle file, then tap AI Subtitle Translation to convert it into Bengali, English, or any language!",
-                        color = Color.LightGray,
-                        fontSize = 12.sp
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { showAiTranslateDialog = false }) {
-                            Text("CLOSE", color = Color.Gray, fontSize = 12.sp)
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset { IntOffset(aiPillOffsetX.roundToInt(), aiPillOffsetY.roundToInt()) }
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                aiPillOffsetX += dragAmount.x
+                                aiPillOffsetY += dragAmount.y
+                            }
                         }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            onClick = {
-                                showAiTranslateDialog = false
-                                onlineSubResults = null
-                                showOnlineSubDialog = true
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
-                        ) {
-                            Text("GET ONLINE SUBTITLE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                } else {
-                                        Text(
-                        text = "Source: ${sourceSub.name}",
+                        .clip(CircleShape)
+                        .background(Color(0xE6111622))
+                        .border(1.dp, RinoxCyan, CircleShape)
+                        .clickable { isAiPillMinimized = false }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    CircularProgressIndicator(
                         color = RinoxCyan,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp)
                     )
-                    LazyColumn(
-                        modifier = Modifier
-                            .weight(1f, fill = false)
-                            .heightIn(max = 220.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(OnlineSubtitleEngine.TRANSLATE_LANGUAGES) { (code, label) ->
-                            val selected = targetLang == code
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) RinoxBlue.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
-                                    .border(1.dp, if (selected) RinoxCyan else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                                    .clickable { if (!isTranslatingSub) targetLang = code }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    Text(
+                        text = "AI $translateProgressPct%",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        } else {
+            Dialog(
+                onDismissRequest = {
+                    if (isTranslatingSub) {
+                        isAiPillMinimized = true
+                    } else {
+                        showAiTranslateDialog = false
+                    }
+                },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.88f)
+                        .heightIn(max = 420.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xF5111622))
+                        .border(1.dp, RinoxCyan.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Translate, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(20.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("AI Subtitle Translation", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        if (isTranslatingSub) {
+                            IconButton(onClick = { isAiPillMinimized = true }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "Minimize", tint = RinoxCyan, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (isTranslatingSub) isAiPillMinimized = true else showAiTranslateDialog = false
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.Gray, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    
+                      if (sourceSub == null) {
+                        Text(
+                            text = "First download an online subtitle or open an .srt subtitle file, then tap AI Subtitle Translation to convert it into Bengali, English, or any language!",
+                            color = Color.LightGray,
+                            fontSize = 12.sp
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { showAiTranslateDialog = false }) {
+                                Text("CLOSE", color = Color.Gray, fontSize = 12.sp)
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = {
+                                    showAiTranslateDialog = false
+                                    onlineSubResults = null
+                                    showOnlineSubDialog = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
                             ) {
-                                Icon(
-                                    imageVector = if (selected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-                                    contentDescription = null,
-                                    tint = if (selected) RinoxCyan else Color.Gray,
-                                    modifier = Modifier.size(18.dp)
+                                Text("GET ONLINE SUBTITLE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else {
+                        Text(
+                            text = "Source: ${sourceSub.name}",
+                            color = RinoxCyan,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .heightIn(max = 220.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(OnlineSubtitleEngine.TRANSLATE_LANGUAGES) { (code, label) ->
+                                val selected = targetLang == code
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) RinoxBlue.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
+                                        .border(1.dp, if (selected) RinoxCyan else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                        .clickable { if (!isTranslatingSub) targetLang = code }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (selected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (selected) RinoxCyan else Color.Gray,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(label, color = Color.White, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                                }
+                            }
+                        }
+
+                                                if (isTranslatingSub) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Translating with AI... $translateProgressPct%", color = RinoxCyan, fontSize = 11.sp)
+                                LinearProgressIndicator(
+                                    progress = { (translateProgressPct / 100f).coerceIn(0f, 1f) },
+                                    color = RinoxCyan,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(label, color = Color.White, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            if (isTranslatingSub) {
+                                TextButton(onClick = { isAiPillMinimized = true }) {
+                                    Text("MINIMIZE", color = RinoxCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            } else {
+                                TextButton(onClick = { showAiTranslateDialog = false }) {
+                                    Text("CANCEL", color = Color.Gray, fontSize = 12.sp)
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        isTranslatingSub = true
+                                        isAiPillMinimized = true
+                                        aiPillOffsetX = 0f
+                                        aiPillOffsetY = 0f
+                                        translateProgressPct = 1
+                                        scope.launch {
+                                            val translatedFile = OnlineSubtitleEngine.translateSubtitleFile(
+                                                context = context,
+                                                sourceFile = sourceSub,
+                                                targetLangCode = targetLang,
+                                                onProgress = { pct -> translateProgressPct = pct },
+                                                onPartialReady = { partialFile ->
+                                                    activeLocalSubFile = partialFile
+                                                    customSubUri = Uri.fromFile(partialFile)
+                                                    customSubName = partialFile.name
+                                                    subtitlesDisabled = false
+                                                    val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
+                                                    engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
+                                                }
+                                            )
+                                            isTranslatingSub = false
+                                            isAiPillMinimized = false
+                                            if (translatedFile != null) {
+                                                activeLocalSubFile = translatedFile
+                                                customSubUri = Uri.fromFile(translatedFile)
+                                                customSubName = translatedFile.name
+                                                subtitlesDisabled = false
+                                                showAiTranslateDialog = false
+                                                val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
+                                                engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
+                                                Toast.makeText(context, "AI Translation Complete!", Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                Toast.makeText(context, "Translation failed. Check internet or .srt format.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
+                                ) {
+                                    Text("TRANSLATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
                             }
                         }
                     }
+                }
+            }
+        }
+                }
+                
                                         if (isTranslatingSub) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("Translating with AI... $translateProgressPct%", color = RinoxCyan, fontSize = 11.sp)
