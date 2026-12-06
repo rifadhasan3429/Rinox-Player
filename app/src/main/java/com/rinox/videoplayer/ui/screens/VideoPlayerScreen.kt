@@ -93,6 +93,7 @@ import com.rinox.videoplayer.data.VideoItem
 import com.rinox.videoplayer.player.BackgroundAudioService
 import com.rinox.videoplayer.player.RinoxPlayerEngine
 import com.rinox.videoplayer.player.TrackInfoItem
+import com.rinox.videoplayer.ui.theme.DarkCard
 import com.rinox.videoplayer.ui.theme.RinoxBlue
 import com.rinox.videoplayer.ui.theme.RinoxCyan
 import com.rinox.videoplayer.utils.FormatUtils
@@ -1408,7 +1409,7 @@ fun VideoPlayerScreen(
                     .width(295.dp)
                     .fillMaxHeight()
                     .background(drawerGradient)
-                    .border(1.dp, Color.White.copy(alpha = 0.08f))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .verticalScroll(rememberScrollState()),
