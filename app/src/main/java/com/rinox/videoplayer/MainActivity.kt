@@ -46,9 +46,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +54,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -83,6 +83,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+
 class MainActivity : ComponentActivity() {
 
     private var isInPipModeState by mutableStateOf(false)
@@ -206,12 +207,36 @@ fun RinoxAppContent(
         ),
         label = "shimmer"
     )
-    var viewMode by remember { mutableStateOf(BrowserViewMode.ALL_FOLDERS) }
+        var viewMode by remember {
+        mutableStateOf(
+            try {
+                BrowserViewMode.valueOf(settingsManager.getSavedViewModeName())
+            } catch (_: Exception) {
+                BrowserViewMode.ALL_FOLDERS
+            }
+        )
+    }
     var layoutMode by remember {
         mutableStateOf(if (settings.isGridView) BrowserLayoutMode.GRID else BrowserLayoutMode.LIST)
     }
-    var sortOption by remember { mutableStateOf(SortOption.DATE) }
-    var sortDirection by remember { mutableStateOf(SortDirection.DESCENDING) }
+    var sortOption by remember {
+        mutableStateOf(
+            try {
+                SortOption.valueOf(settingsManager.getSavedSortOptionName())
+            } catch (_: Exception) {
+                SortOption.TITLE
+            }
+        )
+    }
+    var sortDirection by remember {
+        mutableStateOf(
+            try {
+                SortDirection.valueOf(settingsManager.getSavedSortDirectionName())
+            } catch (_: Exception) {
+                SortDirection.ASCENDING
+            }
+        )
+    }
     var cardFields by remember {
         mutableStateOf(
             BrowserCardFields(
@@ -233,12 +258,12 @@ fun RinoxAppContent(
     var privateVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var isManualRefreshing by remember { mutableStateOf(false) }
-
-    var isSelectionMode by remember { mutableStateOf(false) }
+    var initialSyncDone by remember { mutableStateOf(false) }
+        var isSelectionMode by remember { mutableStateOf(false) }
     var selectedVideoPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
-    
+
     var activePlaylist by remember { mutableStateOf<List<VideoItem>?>(null) }
     var activeIndex by remember { mutableIntStateOf(0) }
 
@@ -256,17 +281,54 @@ fun RinoxAppContent(
     var folderToDelete by remember { mutableStateOf<VideoFolder?>(null) }
     var folderProperties by remember { mutableStateOf<VideoFolder?>(null) }
     var availableTargetDirs by remember { mutableStateOf<List<File>>(emptyList()) }
+
     fun clearSelection() {
         isSelectionMode = false
         selectedVideoPaths = emptySet()
         selectedFolderPaths = emptySet()
     }
 
+    fun applyInMemorySort() {
+        if (allVideos.isEmpty()) return
+        val sortedVids = repository.sortVideos(allVideos, sortOption, sortDirection)
+        allVideos = sortedVids
+        val folderMap = sortedVids.groupBy { it.folderPath }
+        val rawFolders = folderMap.map { (fPath, vids) ->
+            val fName = vids.firstOrNull()?.folderName ?: File(fPath).name
+            val sortedFolderVids = repository.sortVideos(vids, sortOption, sortDirection)
+            VideoFolder(
+                name = fName,
+                path = fPath,
+                videos = sortedFolderVids,
+                totalSizeBytes = sortedFolderVids.sumOf { it.sizeBytes },
+                hasUnwatched = sortedFolderVids.any { !it.isWatched }
+            )
+        }
+        val sortedFlds = repository.sortFolders(rawFolders, sortOption, sortDirection)
+        folders = sortedFlds
+        if (openedFolder != null) {
+            openedFolder = sortedFlds.find { it.path == openedFolder?.path }
+        }
+    }
+
     fun refreshMedia(silent: Boolean = false, userPullRefresh: Boolean = false) {
         if (!hasPermission) return
         scope.launch {
-            if (userPullRefresh) isManualRefreshing = true
-            else if (!silent && folders.isEmpty() && allVideos.isEmpty()) isLoading = true
+            if (userPullRefresh) {
+                isManualRefreshing = true
+            } else if (!silent && folders.isEmpty() && allVideos.isEmpty()) {
+                val cached = repository.loadCachedMedia(settingsManager, sortOption, sortDirection)
+                if (cached != null) {
+                    folders = cached.first
+                    allVideos = cached.second
+                    if (openedFolder != null) {
+                        openedFolder = cached.first.find { it.path == openedFolder?.path }
+                    }
+                    isLoading = false
+                } else {
+                    isLoading = true
+                }
+            }
 
             val (loadedFolders, loadedVideos) = repository.loadAllMedia(
                 settings = settings,
@@ -281,13 +343,13 @@ fun RinoxAppContent(
                 openedFolder = loadedFolders.find { it.path == openedFolder?.path }
             }
             privateVideos = repository.loadPrivateVideos()
+            initialSyncDone = true
             if (userPullRefresh) delay(350L)
             isLoading = false
             isManualRefreshing = false
         }
     }
-
-    val mediaDeleteLauncher = rememberLauncherForActivityResult(
+        val mediaDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -296,6 +358,7 @@ fun RinoxAppContent(
             refreshMedia(silent = true)
         }
     }
+
     val pullRefreshConnection = remember {
         var accumulatedPull = 0f
         object : NestedScrollConnection {
@@ -343,7 +406,7 @@ fun RinoxAppContent(
             }
         }
     }
-    DisposableEffect(hasPermission, lifecycleOwner) {
+        DisposableEffect(hasPermission, lifecycleOwner) {
         var debounceJob: Job? = null
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
@@ -351,7 +414,7 @@ fun RinoxAppContent(
                 if (!hasPermission) return
                 debounceJob?.cancel()
                 debounceJob = scope.launch {
-                    delay(700L)
+                    delay(1200L)
                     refreshMedia(silent = true)
                 }
             }
@@ -369,9 +432,9 @@ fun RinoxAppContent(
 
         val lifeObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                hasPermission = checkStoragePermission(context)
-                if (hasPermission) {
-                    refreshMedia(silent = true)
+                val permNow = checkStoragePermission(context)
+                if (permNow != hasPermission) {
+                    hasPermission = permNow
                 }
                 val pending = pendingInstallRelease
                 if (pending != null && GitHubUpdateChecker.canInstallUnknownApps(context)) {
@@ -401,9 +464,8 @@ fun RinoxAppContent(
             } catch (_: Exception) {}
             lifecycleOwner.lifecycle.removeObserver(lifeObserver)
         }
-    }
-
-    LaunchedEffect(initialExternalUri) {
+        }
+            LaunchedEffect(initialExternalUri) {
         if (initialExternalUri != null) {
             val extItem = VideoItem(
                 id = -1L,
@@ -425,11 +487,18 @@ fun RinoxAppContent(
         }
     }
 
-    LaunchedEffect(hasPermission, settings, viewMode, sortOption, sortDirection) {
-        if (hasPermission) {
+    LaunchedEffect(hasPermission) {
+        if (hasPermission && !initialSyncDone) {
             refreshMedia()
         }
     }
+
+    LaunchedEffect(viewMode, sortOption, sortDirection) {
+        if (initialSyncDone) {
+            applyInMemorySort()
+        }
+    }
+
     if (activePlaylist != null) {
         VideoPlayerScreen(
             playlist = activePlaylist!!,
@@ -445,8 +514,7 @@ fun RinoxAppContent(
         )
         return
     }
-
-    BackHandler(enabled = isSelectionMode || openedFolder != null || isSearchActive || activeScreen != 0) {
+        BackHandler(enabled = isSelectionMode || openedFolder != null || isSearchActive || activeScreen != 0) {
         when {
             isSelectionMode -> clearSelection()
             isSearchActive -> {
@@ -515,7 +583,7 @@ fun RinoxAppContent(
         )
         return
     }
-    val textColor = if (isDark) Color.White else Color(0xFF111318)
+        val textColor = if (isDark) Color.White else Color(0xFF111318)
     val subTextColor = if (isDark) Color(0xFF9AA3B2) else Color(0xFF5A6270)
     val chipBg = if (isDark) DarkCard else Color(0xFFEBF0F5)
     val dialogBg = if (isDark) DarkCard else Color.White
@@ -591,7 +659,7 @@ fun RinoxAppContent(
                         }
                     }
                 } else if (isSearchActive) {
-                    Row(
+                                        Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(46.dp)
@@ -699,8 +767,7 @@ fun RinoxAppContent(
                                 }
                             }
                         }
-
-                        IconButton(onClick = { isSearchActive = true }, modifier = Modifier.size(34.dp)) {
+                                                IconButton(onClick = { isSearchActive = true }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.Search, contentDescription = "Search", tint = textColor, modifier = Modifier.size(20.dp))
                         }
                         IconButton(
@@ -746,7 +813,9 @@ fun RinoxAppContent(
                                     .clip(CircleShape)
                                     .background(if (isAllFiles) RinoxBlue.copy(alpha = 0.18f) else chipBg)
                                     .clickable {
-                                        viewMode = if (isAllFiles) BrowserViewMode.ALL_FOLDERS else BrowserViewMode.FILES
+                                        val nextMode = if (isAllFiles) BrowserViewMode.ALL_FOLDERS else BrowserViewMode.FILES
+                                        viewMode = nextMode
+                                        settingsManager.saveBrowserViewAndSort(nextMode.name, sortOption.name, sortDirection.name)
                                     }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -799,7 +868,6 @@ fun RinoxAppContent(
                 .padding(innerPadding)
                 .nestedScroll(pullRefreshConnection)
         ) {
-
             if (activeScreen == 1) {
                 if (settings.privacyPin.isNotEmpty() && !isPrivacyUnlocked) {
                     Column(
@@ -875,7 +943,7 @@ fun RinoxAppContent(
                     }
                 }
             } else {
-                if (isLoading && folders.isEmpty() && allVideos.isEmpty()) {
+                                if (isLoading && folders.isEmpty() && allVideos.isEmpty()) {
                     CircularProgressIndicator(color = RinoxBlue, modifier = Modifier.align(Alignment.Center))
                 } else if (isShowingVideosList) {
                     if (filteredVideos.isEmpty()) {
@@ -992,7 +1060,7 @@ fun RinoxAppContent(
                         }
                     }
                 } else {
-                    if (filteredFolders.isEmpty()) {
+                                               if (filteredFolders.isEmpty()) {
                         Text("No video folders found", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
                     } else {
                         LazyColumn(
@@ -1086,7 +1154,7 @@ fun RinoxAppContent(
             }
         }
     }
-    if (showBatchDeleteDialog) {
+        if (showBatchDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showBatchDeleteDialog = false },
             containerColor = dialogBg,
@@ -1152,6 +1220,7 @@ fun RinoxAppContent(
             confirmButton = {}
         )
     }
+
     availableUpdate?.let { rel ->
         AlertDialog(
             onDismissRequest = { availableUpdate = null },
@@ -1223,6 +1292,7 @@ fun RinoxAppContent(
                 sortOption = sOpt
                 sortDirection = sDir
                 cardFields = flds
+                settingsManager.saveBrowserViewAndSort(vMode.name, sOpt.name, sDir.name)
                 onSettingsUpdated(
                     settings.copy(
                         isGridView = lMode == BrowserLayoutMode.GRID,
@@ -1234,7 +1304,7 @@ fun RinoxAppContent(
             }
         )
     }
-    videoToRename?.let { vid ->
+        videoToRename?.let { vid ->
         RenameItemDialog(
             title = "Rename Video",
             initialName = File(vid.path).nameWithoutExtension,
@@ -1331,6 +1401,7 @@ fun RinoxAppContent(
             onDismiss = { videoProperties = null }
         )
     }
+
     folderToRename?.let { fld ->
         RenameItemDialog(
             title = "Rename Folder",
