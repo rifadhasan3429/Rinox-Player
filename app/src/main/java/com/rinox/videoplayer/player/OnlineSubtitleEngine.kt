@@ -3,6 +3,7 @@ package com.rinox.videoplayer.player
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -13,6 +14,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
@@ -58,7 +61,7 @@ object OnlineSubtitleEngine {
     )
         fun extractCleanSearchQuery(rawFileName: String): String {
         var name = rawFileName.substringBeforeLast('.')
-        name = name.replace(Regex("^(MovieLinkBD\\.com|MLSBD|MLWBD|BollyFlix|Vegamovies|HDHub4u)[\\s._-]*", RegexOption.IGNORE_CASE), "")
+        name = name.replace(Regex("^[a-zA-Z0-9-]+\\.(com|net|org|me|xyz|cc|in|bd|to|tv|io)[\\s._-]*", RegexOption.IGNORE_CASE), "")
         val noisePattern = Regex(
             "(1080p|720p|480p|2160p|4K|WEB-DL|WEBRip|BluRay|BRRip|HDRip|HDTV|x264|x265|HEVC|H\\.264|H\\.265|AV1|10bit|AAC|DDP5\\.1|DD5\\.1|AC3|DTS|Dual|Hindi|Korean|English|ESub|MSub|HC|UNRATED|EXTENDED|\\[.*?\\]|\\(.*?\\)).*",
             RegexOption.IGNORE_CASE
@@ -198,9 +201,14 @@ object OnlineSubtitleEngine {
             val subDir = File(context.cacheDir, "online_subtitles").apply {
                 if (!exists()) mkdirs()
             }
-            val safeName = item.fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            val cleaned = item.fileName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
                 .let { if (it.endsWith(".gz", true)) it.removeSuffix(".gz") else it }
                 .let { if (it.contains('.')) it else "$it.srt" }
+            val safeName = if (cleaned.startsWith("[Online Download]", ignoreCase = true)) {
+                cleaned
+            } else {
+                "[Online Download] $cleaned"
+            }
 
             val outFile = File(subDir, safeName)
             val conn = (URL(item.downloadUrl).openConnection() as HttpURLConnection).apply {
@@ -250,23 +258,30 @@ object OnlineSubtitleEngine {
         context: Context,
         sourceFile: File,
         targetLangCode: String,
-        onProgress: (Int) -> Unit
+        onProgress: (Int) -> Unit,
+        onPartialReady: (File) -> Unit
     ): File? = withContext(Dispatchers.IO) {
         try {
             if (!sourceFile.exists() || !sourceFile.canRead()) return@withContext null
-            val rawText = sourceFile.readText(Charsets.UTF_8)
+            val rawText = sourceFile.readText(Charsets.UTF_8).removePrefix("\uFEFF")
             if (rawText.isBlank()) return@withContext null
 
-            val blocks = rawText.replace("\r\n", "\n").split("\n\n")
-            val dialogueIndices = mutableListOf<Int>()
+            val blocks = rawText.replace("\r\n", "\n").trim().split(Regex("\n\\s*\n"))
+            val dialogueBlockIndices = mutableListOf<Int>()
             val dialogueTexts = mutableListOf<String>()
 
             blocks.forEachIndexed { idx, block ->
                 val lines = block.trim().lines()
-                if (lines.size >= 3 && lines[1].contains("-->")) {
-                    val captionBody = lines.drop(2).joinToString(" ").replace(Regex("<[^>]*>"), "").trim()
+                val timeLineIdx = lines.indexOfFirst { it.contains("-->") }
+                if (timeLineIdx >= 0 && timeLineIdx + 1 < lines.size) {
+                    val captionBody = lines.drop(timeLineIdx + 1)
+                        .joinToString(" ")
+                        .replace(Regex("<[^>]*>"), "")
+                        .replace(Regex("\\{[^}]*\\}"), "")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
                     if (captionBody.isNotEmpty()) {
-                        dialogueIndices.add(idx)
+                        dialogueBlockIndices.add(idx)
                         dialogueTexts.add(captionBody)
                     }
                 }
@@ -274,49 +289,105 @@ object OnlineSubtitleEngine {
 
             if (dialogueTexts.isEmpty()) return@withContext null
 
-            val translatedMap = HashMap<Int, String>(dialogueTexts.size)
-            val batchSize = 18
-            val totalBatches = ((dialogueTexts.size + batchSize - 1) / batchSize).coerceAtLeast(1)
-
-            for (b in 0 until totalBatches) {
-                val start = b * batchSize
-                val end = minOf(start + batchSize, dialogueTexts.size)
-                val slice = dialogueTexts.subList(start, end)
-                val joinedPayload = slice.joinToString("\n|||\n")
-                val translatedBatch = translateTextChunk(joinedPayload, targetLangCode)
-                val splitBack = translatedBatch.split(Regex("\\s*\\|\\|\\|\\s*"))
-
-                for (k in slice.indices) {
-                    val origIdx = dialogueIndices[start + k]
-                    translatedMap[origIdx] = splitBack.getOrNull(k)?.trim()?.ifEmpty { slice[k] } ?: slice[k]
-                }
-                val pct = (((b + 1) * 100) / totalBatches).coerceIn(1, 99)
-                withContext(Dispatchers.Main) { onProgress(pct) }
-            }
-                        val rebuiltBlocks = blocks.mapIndexed { idx, block ->
-                val trans = translatedMap[idx]
-                if (trans != null) {
-                    val lines = block.trim().lines()
-                    "${lines[0]}\n${lines[1]}\n$trans"
-                } else {
-                    block
-                }
-            }
-
             val subDir = File(context.cacheDir, "online_subtitles").apply {
                 if (!exists()) mkdirs()
             }
-            val baseName = sourceFile.nameWithoutExtension.take(45)
+            val baseName = sourceFile.nameWithoutExtension.take(40)
             val outFile = File(subDir, "${baseName}_AI_${targetLangCode}.srt")
-            outFile.writeText(rebuiltBlocks.joinToString("\n\n"), Charsets.UTF_8)
 
+            val translatedMap = ConcurrentHashMap<Int, String>(dialogueTexts.size)
+            val batchSize = 8
+            val allBatches = dialogueTexts.indices.chunked(batchSize)
+            val completedBatches = AtomicInteger(0)
+            val totalBatches = allBatches.size.coerceAtLeast(1)
+
+            fun writeSnapshotToFile() {
+                val rebuilt = blocks.mapIndexed { bIdx, block ->
+                    val trans = translatedMap[bIdx]
+                    if (trans != null) {
+                        val lines = block.trim().lines()
+                        val tIdx = lines.indexOfFirst { it.contains("-->") }
+                        if (tIdx >= 0) {
+                            val header = lines.take(tIdx + 1).joinToString("\n")
+                            "$header\n$trans"
+                        } else block
+                    } else block
+                }
+                outFile.writeText(rebuilt.joinToString("\n\n"), Charsets.UTF_8)
+            }
+                        val workerGroups = allBatches.chunked(3)
+            var firstApplied = false
+
+            for (group in workerGroups) {
+                coroutineScope {
+                    group.map { indexRange ->
+                        async {
+                            val taggedLines = indexRange.map { itemIdx ->
+                                "[#${itemIdx}#] ${dialogueTexts[itemIdx]}"
+                            }
+                            val payload = taggedLines.joinToString("\n")
+                            val translatedPayload = translateTextChunk(payload, targetLangCode)
+                            val parsedMap = parseIndexedTranslations(translatedPayload)
+
+                            for (itemIdx in indexRange) {
+                                val blockIdx = dialogueBlockIndices[itemIdx]
+                                val rawResult = parsedMap[itemIdx]
+                                val finalLine = if (!rawResult.isNullOrBlank()) {
+                                    rawResult
+                                } else {
+                                    translateSingleLine(dialogueTexts[itemIdx], targetLangCode)
+                                }
+                                translatedMap[blockIdx] = finalLine
+                            }
+
+                            val doneCount = completedBatches.incrementAndGet()
+                            val pct = ((doneCount * 100) / totalBatches).coerceIn(1, 99)
+                            withContext(Dispatchers.Main) { onProgress(pct) }
+                        }
+                    }.awaitAll()
+                }
+
+                writeSnapshotToFile()
+                if (!firstApplied && outFile.exists() && outFile.length() > 10L) {
+                    firstApplied = true
+                    withContext(Dispatchers.Main) { onPartialReady(outFile) }
+                }
+            }
+
+            writeSnapshotToFile()
             withContext(Dispatchers.Main) { onProgress(100) }
             if (outFile.exists() && outFile.length() > 10L) outFile else null
         } catch (_: Exception) {
             null
         }
-                    }
-                        private fun translateTextChunk(text: String, targetLang: String): String {
+    }
+
+    private fun parseIndexedTranslations(responseText: String): Map<Int, String> {
+        val result = HashMap<Int, String>()
+        val tagRegex = Regex("\\[#\\s*(\\d+)\\s*#\\]")
+        val matches = tagRegex.findAll(responseText).toList()
+        for (i in matches.indices) {
+            val id = matches[i].groupValues[1].toIntOrNull() ?: continue
+            val contentStart = matches[i].range.last + 1
+            val contentEnd = if (i + 1 < matches.size) matches[i + 1].range.first else responseText.length
+            if (contentStart <= contentEnd) {
+                val lineText = responseText.substring(contentStart, contentEnd)
+                    .replace("\n", " ")
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                if (lineText.isNotEmpty()) {
+                    result[id] = lineText
+                }
+            }
+        }
+        return result
+    }
+        private fun translateSingleLine(line: String, targetLang: String): String {
+        val res = translateTextChunk(line, targetLang)
+        return res.replace(Regex("\\[#\\s*\\d+\\s*#\\]"), "").trim().ifEmpty { line }
+    }
+
+    private fun translateTextChunk(text: String, targetLang: String): String {
         try {
             val encoded = URLEncoder.encode(text, "UTF-8")
             val apiUrl = "https://" + "translate." + "googleapis." + "com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$encoded"
@@ -344,7 +415,8 @@ object OnlineSubtitleEngine {
         } catch (_: Exception) {}
 
         try {
-            val encoded = URLEncoder.encode(text.take(480), "UTF-8")
+            val cleanFallback = text.replace(Regex("\\[#\\s*\\d+\\s*#\\]"), " ").take(460)
+            val encoded = URLEncoder.encode(cleanFallback, "UTF-8")
             val fallbackUrl = "https://api.mymemory.translated.net/get?q=$encoded&langpair=en|$targetLang"
             val conn = (URL(fallbackUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
