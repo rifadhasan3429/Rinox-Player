@@ -14,6 +14,7 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.Settings
 import android.util.Rational
 import android.util.TypedValue
 import android.view.KeyEvent
@@ -40,7 +41,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,13 +61,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,10 +99,14 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
 private enum class PlayerRightSheet {
     NONE, MAIN_MENU, AUDIO, SUBTITLES, SUB_STYLE, SPEED, SLEEP, EQUALIZER
 }
 
+private enum class ActiveEdgeHud {
+    NONE, VOLUME, BRIGHTNESS
+}
 @OptIn(UnstableApi::class)
 @Composable
 fun VideoPlayerScreen(
@@ -130,6 +135,7 @@ fun VideoPlayerScreen(
     var controlsVisible by remember { mutableStateOf(true) }
     var quickRowExpanded by remember { mutableStateOf(false) }
     var activeRightSheet by remember { mutableStateOf(PlayerRightSheet.NONE) }
+    var showInAppSubBrowser by remember { mutableStateOf(false) }
 
     var isLocked by remember { mutableStateOf(false) }
     var lockIconVisible by remember { mutableStateOf(false) }
@@ -154,7 +160,7 @@ fun VideoPlayerScreen(
 
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
     var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
-    var customSubUri by remember { mutableStateOf<Uri?>(null) }
+        var customSubUri by remember { mutableStateOf<Uri?>(null) }
     var customSubName by remember { mutableStateOf<String?>(null) }
     var dynamicSubSizeSp by remember { mutableFloatStateOf(settings.subFontSize.toFloat().coerceIn(10f, 54f)) }
     var subTextColorIndex by remember { mutableIntStateOf(0) }
@@ -198,17 +204,52 @@ fun VideoPlayerScreen(
     var lastTapTimestamp by remember { mutableLongStateOf(0L) }
     var hudText by remember { mutableStateOf<String?>(null) }
     var isTapSeekHud by remember { mutableStateOf(false) }
+    var activeEdgeHud by remember { mutableStateOf(ActiveEdgeHud.NONE) }
 
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxSystemVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var smoothVolume by remember {
         mutableFloatStateOf(((audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / maxSystemVol).coerceIn(0f, 100f))
     }
-    var smoothBrightness by remember { mutableFloatStateOf(50f) }
+    var smoothBrightness by remember {
+        val savedPct = settingsManager.getSavedPlayerBrightness()
+        val initialPct = if (savedPct in 1f..100f) {
+            savedPct
+        } else {
+            val sysVal = try {
+                Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128)
+            } catch (_: Exception) {
+                128
+            }
+            ((sysVal / 255f) * 100f).coerceIn(1f, 100f)
+        }
+        mutableFloatStateOf(initialPct)
+    }
 
     var selectedEqPreset by remember { mutableIntStateOf(-1) }
     var audioTracks by remember { mutableStateOf<List<TrackInfoItem>>(emptyList()) }
     var subTracks by remember { mutableStateOf<List<TrackInfoItem>>(emptyList()) }
+        fun restoreSystemWindowState() {
+        val window = activity?.window ?: return
+        try {
+            window.attributes = window.attributes.apply {
+                screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+            val controller = WindowInsetsControllerCompat(window, window.decorView)
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.isAppearanceLightStatusBars = !settings.isDarkTheme
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } catch (_: Exception) {}
+    }
+
+    fun exitPlayerCleanly() {
+        restoreSystemWindowState()
+        BackgroundAudioService.stop(context)
+        activePlayer = null
+        engine.release()
+        onClose()
+    }
+
     fun captureScreenshot() {
         try {
             val bmp = textureViewRef?.bitmap
@@ -229,7 +270,19 @@ fun VideoPlayerScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        val savedPct = settingsManager.getSavedPlayerBrightness()
+        if (savedPct in 1f..100f) {
+            activity?.window?.attributes = activity?.window?.attributes?.apply {
+                screenBrightness = savedPct / 100f
+            }
+        }
+    }
+
     LaunchedEffect(controlsVisible, isLocked, isInPipMode) {
+        if (!controlsVisible) {
+            quickRowExpanded = false
+        }
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         if (controlsVisible && !isLocked && !isInPipMode) {
@@ -241,8 +294,7 @@ fun VideoPlayerScreen(
         }
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     }
-
-    LaunchedEffect(sleepTimerMinutes) {
+        LaunchedEffect(sleepTimerMinutes) {
         if (sleepTimerMinutes > 0) {
             sleepRemainingSec = sleepTimerMinutes * 60
             while (sleepRemainingSec > 0) {
@@ -264,6 +316,7 @@ fun VideoPlayerScreen(
             showResumeBanner = false
         }
     }
+
     DisposableEffect(Unit) {
         val mediaSession = MediaSession(context, "RinoxPlayerMediaGuard").apply {
             setCallback(object : MediaSession.Callback() {
@@ -304,8 +357,7 @@ fun VideoPlayerScreen(
             } catch (_: Exception) {}
         }
     }
-
-    LaunchedEffect(currentVideo.path) {
+        LaunchedEffect(currentVideo.path) {
         zoomScale = 1f; panX = 0f; panY = 0f
         subOffsetX = 0f; subOffsetY = 0f
         subtitlesDisabled = false
@@ -323,6 +375,7 @@ fun VideoPlayerScreen(
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
+
     LaunchedEffect(isLocked, lockIconVisible) {
         if (isLocked && lockIconVisible) {
             delay(2000L)
@@ -341,11 +394,7 @@ fun VideoPlayerScreen(
             isPlaying = false
         }
         onDispose {
-            if (window != null) {
-                val controller = WindowInsetsControllerCompat(window, window.decorView)
-                controller.show(WindowInsetsCompat.Type.systemBars())
-                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            }
+            restoreSystemWindowState()
             BackgroundAudioService.stop(context)
             BackgroundAudioService.activeEngineRef = null
             BackgroundAudioService.onServiceStopPlayback = null
@@ -360,8 +409,11 @@ fun VideoPlayerScreen(
             val inPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 activity?.isInPictureInPictureMode == true
             } else false
+            val inMultiWindow = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                activity?.isInMultiWindowMode == true
+            } else false
 
-            if (event == Lifecycle.Event.ON_STOP && !inPip) {
+            if (event == Lifecycle.Event.ON_STOP && !inPip && !inMultiWindow) {
                 if (backgroundPlayEnabled && activePlayer?.isPlaying == true) {
                     BackgroundAudioService.start(context, currentVideo.displayName)
                 } else if (!backgroundPlayEnabled) {
@@ -375,7 +427,7 @@ fun VideoPlayerScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(currentVideo.path, decoderMode) {
+        LaunchedEffect(currentVideo.path, decoderMode) {
         val savedPos = if (settings.resumePlayback) {
             context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
                 .getLong(currentVideo.path, 0L)
@@ -390,6 +442,7 @@ fun VideoPlayerScreen(
 
         val builtPlayer = engine.buildPlayer(
             decoderMode = decoderMode,
+            smoothPerformanceMode = settings.smoothPerformanceMode,
             onErrorFallback = { fallbackMode ->
                 decoderMode = fallbackMode
                 Toast.makeText(context, "Switched to $fallbackMode Decoder", Toast.LENGTH_SHORT).show()
@@ -410,7 +463,7 @@ fun VideoPlayerScreen(
                     }
                     currentIndex + 1 < playlist.size -> currentIndex += 1
                     loopMode == 2 && playlist.isNotEmpty() -> currentIndex = 0
-                    else -> onClose()
+                    else -> exitPlayerCleanly()
                 }
             },
             onTracksChanged = {
@@ -433,8 +486,8 @@ fun VideoPlayerScreen(
         if (selectedEqPreset >= 0) engine.applyEqualizerPreset(selectedEqPreset)
         settingsManager.markVideoWatched(currentVideo.path)
         settingsManager.saveLastPlayedPath(currentVideo.path)
-    }
-    LaunchedEffect(currentVideo.path) {
+        }
+            LaunchedEffect(currentVideo.path) {
         val posPrefs = context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
         var lastSavedTick = 0L
         while (true) {
@@ -471,8 +524,8 @@ fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, isPlaying, activeRightSheet) {
-        if (controlsVisible && isPlaying && activeRightSheet == PlayerRightSheet.NONE) {
+    LaunchedEffect(controlsVisible, isPlaying, activeRightSheet, showInAppSubBrowser) {
+        if (controlsVisible && isPlaying && activeRightSheet == PlayerRightSheet.NONE && !showInAppSubBrowser) {
             delay(3800L)
             controlsVisible = false
         }
@@ -480,17 +533,13 @@ fun VideoPlayerScreen(
 
     BackHandler {
         when {
+            showInAppSubBrowser -> showInAppSubBrowser = false
             activeRightSheet != PlayerRightSheet.NONE -> activeRightSheet = PlayerRightSheet.NONE
             isLocked -> lockIconVisible = true
-            else -> {
-                BackgroundAudioService.stop(context)
-                activePlayer = null
-                engine.release()
-                onClose()
-            }
+            else -> exitPlayerCleanly()
         }
     }
-    val subColorInt = when (subTextColorIndex) {
+        val subColorInt = when (subTextColorIndex) {
         1 -> AndroidColor.YELLOW
         2 -> AndroidColor.CYAN
         3 -> AndroidColor.GREEN
@@ -534,6 +583,8 @@ fun VideoPlayerScreen(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    isOpaque = true
+                    setLayerType(View.LAYER_TYPE_HARDWARE, null)
                 }
                 textureViewRef = textureView
                 aspectFrame.addView(textureView)
@@ -560,7 +611,7 @@ fun VideoPlayerScreen(
                     translationY = panY
                 }
         )
-        AndroidView(
+                AndroidView(
             factory = { ctx ->
                 SubtitleView(ctx).apply {
                     layoutParams = FrameLayout.LayoutParams(
@@ -633,7 +684,7 @@ fun VideoPlayerScreen(
                     }
             )
         }
-        if (!isLocked && !isInPipMode) {
+                if (!isLocked && !isInPipMode) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -649,6 +700,7 @@ fun VideoPlayerScreen(
                                 val focalY = centroid.y - (h / 2f)
 
                                 isTapSeekHud = false
+                                activeEdgeHud = ActiveEdgeHud.NONE
                                 if (abs(newScale - 1f) <= 0.03f && zoom < 1f) {
                                     zoomScale = 1f
                                     panX = 0f
@@ -687,13 +739,17 @@ fun VideoPlayerScreen(
                                     activePlayer?.seekTo(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
+                                    activeEdgeHud = ActiveEdgeHud.NONE
                                     hudText = if (accumulatedSeekSec > 0) "+${accumulatedSeekSec}s" else "${accumulatedSeekSec}s"
                                 } else {
                                     hudText = null
                                     isTapSeekHud = false
+                                    activeEdgeHud = ActiveEdgeHud.NONE
                                     lastTapTimestamp = now
                                     accumulatedSeekSec = 0
-                                    controlsVisible = !controlsVisible
+                                    val nextVis = !controlsVisible
+                                    controlsVisible = nextVis
+                                    if (!nextVis) quickRowExpanded = false
                                 }
                             },
                             onDoubleTap = { offset ->
@@ -707,6 +763,7 @@ fun VideoPlayerScreen(
                                     activePlayer?.seekTo(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
+                                    activeEdgeHud = ActiveEdgeHud.NONE
                                     hudText = "+${accumulatedSeekSec}s"
                                 } else if (offset.x < widthPx * 0.35f) {
                                     accumulatedSeekSec = (accumulatedSeekSec - settings.seekStepSeconds)
@@ -716,6 +773,7 @@ fun VideoPlayerScreen(
                                     activePlayer?.seekTo(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
+                                    activeEdgeHud = ActiveEdgeHud.NONE
                                     hudText = "${accumulatedSeekSec}s"
                                 } else {
                                     activePlayer?.let { p -> if (p.isPlaying) p.pause() else p.play() }
@@ -724,6 +782,7 @@ fun VideoPlayerScreen(
                             onLongPress = {
                                 is2xHolding = true
                                 isTapSeekHud = false
+                                activeEdgeHud = ActiveEdgeHud.NONE
                                 activePlayer?.setPlaybackSpeed(2.0f)
                                 hudText = "2.0x Speed"
                             },
@@ -737,7 +796,7 @@ fun VideoPlayerScreen(
                             }
                         )
                     }
-                    .pointerInput(settings.enableEdgeSwipes) {
+                                     .pointerInput(settings.enableEdgeSwipes) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val startX = down.position.x
@@ -755,12 +814,18 @@ fun VideoPlayerScreen(
                             while (true) {
                                 val event = awaitPointerEvent()
                                 if (event.changes.count { it.pressed } > 1) {
-                                    if (dragging) hudText = null
+                                    if (dragging) {
+                                        hudText = null
+                                        activeEdgeHud = ActiveEdgeHud.NONE
+                                    }
                                     break
                                 }
                                 val change = event.changes.firstOrNull() ?: break
                                 if (!change.pressed) {
-                                    if (dragging) hudText = null
+                                    if (dragging) {
+                                        hudText = null
+                                        activeEdgeHud = ActiveEdgeHud.NONE
+                                    }
                                     break
                                 }
                                 val dx = change.position.x - change.previousPosition.x
@@ -777,9 +842,11 @@ fun VideoPlayerScreen(
                                     when (dragMode) {
                                         1 -> {
                                             smoothBrightness = (smoothBrightness + (-dy / h) * 100f).coerceIn(1f, 100f)
+                                            settingsManager.savePlayerBrightness(smoothBrightness)
                                             activity?.window?.attributes = activity?.window?.attributes?.apply {
                                                 screenBrightness = smoothBrightness / 100f
                                             }
+                                            activeEdgeHud = ActiveEdgeHud.BRIGHTNESS
                                             hudText = "Brightness: ${smoothBrightness.roundToInt()}%"
                                         }
                                         2 -> {
@@ -788,10 +855,12 @@ fun VideoPlayerScreen(
                                             val sysVol = ((volInt.coerceAtMost(100) * maxSystemVol) / 100)
                                             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, sysVol, 0)
                                             engine.applySmoothVolume(if (isMuted) 0 else volInt)
+                                            activeEdgeHud = ActiveEdgeHud.VOLUME
                                             hudText = "Volume: $volInt%"
                                         }
                                         3 -> {
                                             if (abs(dx) > abs(dy)) {
+                                                activeEdgeHud = ActiveEdgeHud.NONE
                                                 val seekDeltaMs = ((dx / w) * 45000L).toLong()
                                                 val newPos = ((activePlayer?.currentPosition ?: 0L) + seekDeltaMs)
                                                     .coerceIn(0L, durationState.longValue)
@@ -806,7 +875,31 @@ fun VideoPlayerScreen(
                         }
                     }
             )
+                }
+                        if (activeEdgeHud == ActiveEdgeHud.VOLUME && !isInPipMode) {
+            VerticalEdgeSliderHud(
+                icon = if (isMuted || smoothVolume <= 0.5f) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                valuePercent = if (isMuted) 0f else smoothVolume,
+                maxPercent = 200f,
+                accentColor = RinoxCyan,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 18.dp)
+            )
         }
+
+        if (activeEdgeHud == ActiveEdgeHud.BRIGHTNESS && !isInPipMode) {
+            VerticalEdgeSliderHud(
+                icon = Icons.Rounded.BrightnessHigh,
+                valuePercent = smoothBrightness,
+                maxPercent = 100f,
+                accentColor = Color(0xFFFFD54F),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 18.dp)
+            )
+        }
+
         if (hudText != null && !isInPipMode) {
             Box(
                 modifier = Modifier
@@ -829,8 +922,7 @@ fun VideoPlayerScreen(
                 )
             }
         }
-
-        AnimatedVisibility(
+                AnimatedVisibility(
             visible = isLocked && lockIconVisible && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
@@ -866,12 +958,7 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = {
-                                BackgroundAudioService.stop(context)
-                                activePlayer = null
-                                engine.release()
-                                onClose()
-                            },
+                            onClick = { exitPlayerCleanly() },
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(22.dp))
@@ -925,7 +1012,7 @@ fun VideoPlayerScreen(
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
-                    if (!quickRowExpanded) {
+                                  if (!quickRowExpanded) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -969,7 +1056,7 @@ fun VideoPlayerScreen(
                             )
                         }
                     } else {
-                        LazyRow(
+                                                    LazyRow(
                             modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Top
@@ -986,7 +1073,10 @@ fun VideoPlayerScreen(
                                     icon = Icons.Rounded.NightlightRound,
                                     label = "Night Mode",
                                     active = nightModeEnabled,
-                                    onClick = { nightModeEnabled = !nightModeEnabled }
+                                    onClick = {
+                                        nightModeEnabled = !nightModeEnabled
+                                        quickRowExpanded = false
+                                    }
                                 )
                             }
                             item {
@@ -994,7 +1084,10 @@ fun VideoPlayerScreen(
                                     icon = Icons.Rounded.TextFields,
                                     label = "Sub ${dynamicSubSizeSp.roundToInt()}sp",
                                     active = true,
-                                    onClick = { activeRightSheet = PlayerRightSheet.SUB_STYLE }
+                                    onClick = {
+                                        quickRowExpanded = false
+                                        activeRightSheet = PlayerRightSheet.SUB_STYLE
+                                    }
                                 )
                             }
                             item {
@@ -1002,7 +1095,10 @@ fun VideoPlayerScreen(
                                     icon = Icons.Rounded.Shuffle,
                                     label = "Shuffle",
                                     active = shuffleEnabled,
-                                    onClick = { shuffleEnabled = !shuffleEnabled }
+                                    onClick = {
+                                        shuffleEnabled = !shuffleEnabled
+                                        quickRowExpanded = false
+                                    }
                                 )
                             }
                             item {
@@ -1014,10 +1110,11 @@ fun VideoPlayerScreen(
                                         loopMode = (loopMode + 1) % 3
                                         val msg = when (loopMode) { 1 -> "Loop One"; 2 -> "Loop All"; else -> "Loop Off" }
                                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        quickRowExpanded = false
                                     }
                                 )
                             }
-                            item {
+                                                        item {
                                 MxLabeledCircleItem(
                                     icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                                     label = "Mute",
@@ -1025,6 +1122,7 @@ fun VideoPlayerScreen(
                                     onClick = {
                                         isMuted = !isMuted
                                         engine.applySmoothVolume(if (isMuted) 0 else smoothVolume.roundToInt())
+                                        quickRowExpanded = false
                                     }
                                 )
                             }
@@ -1033,7 +1131,10 @@ fun VideoPlayerScreen(
                                     icon = Icons.Rounded.Timer,
                                     label = if (sleepRemainingSec > 0) "${(sleepRemainingSec + 59) / 60}m" else "Sleep Timer",
                                     active = sleepRemainingSec > 0,
-                                    onClick = { activeRightSheet = PlayerRightSheet.SLEEP }
+                                    onClick = {
+                                        quickRowExpanded = false
+                                        activeRightSheet = PlayerRightSheet.SLEEP
+                                    }
                                 )
                             }
                             item {
@@ -1062,6 +1163,7 @@ fun VideoPlayerScreen(
                                                 Toast.makeText(context, "A-B Repeat Cleared", Toast.LENGTH_SHORT).show()
                                             }
                                         }
+                                        quickRowExpanded = false
                                     }
                                 )
                             }
@@ -1070,7 +1172,10 @@ fun VideoPlayerScreen(
                                     icon = Icons.Rounded.Tune,
                                     label = "Equalizer",
                                     active = selectedEqPreset >= 0,
-                                    onClick = { activeRightSheet = PlayerRightSheet.EQUALIZER }
+                                    onClick = {
+                                        quickRowExpanded = false
+                                        activeRightSheet = PlayerRightSheet.EQUALIZER
+                                    }
                                 )
                             }
                             item {
@@ -1078,7 +1183,10 @@ fun VideoPlayerScreen(
                                     textOverride = "${playbackSpeed.toString().removeSuffix(".0")}X",
                                     label = "Speed",
                                     active = playbackSpeed != 1.0f,
-                                    onClick = { activeRightSheet = PlayerRightSheet.SPEED }
+                                    onClick = {
+                                        quickRowExpanded = false
+                                        activeRightSheet = PlayerRightSheet.SPEED
+                                    }
                                 )
                             }
                             item {
@@ -1086,7 +1194,10 @@ fun VideoPlayerScreen(
                                     icon = Icons.Rounded.CropFree,
                                     label = "Screenshot",
                                     showBadgeDot = true,
-                                    onClick = { captureScreenshot() }
+                                    onClick = {
+                                        quickRowExpanded = false
+                                        captureScreenshot()
+                                    }
                                 )
                             }
                             item {
@@ -1097,6 +1208,7 @@ fun VideoPlayerScreen(
                                     onClick = {
                                         backgroundPlayEnabled = !backgroundPlayEnabled
                                         Toast.makeText(context, if (backgroundPlayEnabled) "Background Play ON" else "Background Play OFF", Toast.LENGTH_SHORT).show()
+                                        quickRowExpanded = false
                                     }
                                 )
                             }
@@ -1109,13 +1221,14 @@ fun VideoPlayerScreen(
                                             if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
                                                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                                             else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                        quickRowExpanded = false
                                     }
                                 )
                             }
                         }
                     }
                 }
-                Column(
+                                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
@@ -1170,14 +1283,13 @@ fun VideoPlayerScreen(
                         },
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
-
-                    Spacer(modifier = Modifier.height(4.dp))
+                                        Spacer(modifier = Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
-                            onClick = { isLocked = true; lockIconVisible = true; controlsVisible = false },
+                            onClick = { isLocked = true; lockIconVisible = true; controlsVisible = false; quickRowExpanded = false },
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(Icons.Rounded.LockOpen, contentDescription = "Lock", tint = Color.White, modifier = Modifier.size(21.dp))
@@ -1241,7 +1353,7 @@ fun VideoPlayerScreen(
                 }
             }
         }
-        AnimatedVisibility(
+                AnimatedVisibility(
             visible = activeRightSheet != PlayerRightSheet.NONE && !isInPipMode,
             enter = slideInHorizontally { it } + fadeIn(),
             exit = slideOutHorizontally { it } + fadeOut(),
@@ -1249,9 +1361,9 @@ fun VideoPlayerScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .width(265.dp)
+                    .width(275.dp)
                     .fillMaxHeight()
-                    .background(Color(0xEB111620))
+                    .background(Color(0xF0111620))
                     .statusBarsPadding()
                     .padding(14.dp)
                     .verticalScroll(rememberScrollState()),
@@ -1291,7 +1403,7 @@ fun VideoPlayerScreen(
                     }
                 }
 
-                HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
                 when (activeRightSheet) {
                     PlayerRightSheet.MAIN_MENU -> {
@@ -1316,7 +1428,7 @@ fun VideoPlayerScreen(
                             }
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
                         Text("Audio & Subtitles", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         PanelActionRow(Icons.Rounded.MusicNote, "Audio Track") {
@@ -1332,7 +1444,7 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SUB_STYLE
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
                         Text("Tools", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         PanelActionRow(Icons.Rounded.Timer, "Sleep Timer") {
@@ -1342,7 +1454,7 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SPEED
                         }
                     }
-                    PlayerRightSheet.AUDIO -> {
+                                        PlayerRightSheet.AUDIO -> {
                         if (audioTracks.isEmpty()) {
                             SelectableOptionRow(
                                 label = "Default Audio Track",
@@ -1379,6 +1491,7 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
+
                     PlayerRightSheet.SLEEP -> {
                         listOf(0 to "Off", 15 to "15 Minutes", 30 to "30 Minutes", 45 to "45 Minutes", 60 to "60 Minutes").forEach { (mins, label) ->
                             SelectableOptionRow(
@@ -1414,24 +1527,25 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
+
                     PlayerRightSheet.SUBTITLES -> {
                         Button(
                             onClick = {
                                 activeRightSheet = PlayerRightSheet.NONE
-                                subPickerLauncher.launch(arrayOf("*/*"))
+                                showInAppSubBrowser = true
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Open Subtitle (.srt/.ass/.vtt)", fontSize = 12.sp)
+                            Text("Open Subtitle (.srt/.ass/.vtt)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
                             onClick = {
                                 activeRightSheet = PlayerRightSheet.NONE
                                 try {
-                                    val subSiteUrl = "https://" + "opensubtitles." + "org"
+                                    val subSiteUrl = "https://opensubtitles.org"
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(subSiteUrl))
                                     context.startActivity(intent)
                                 } catch (_: Exception) {}
@@ -1446,7 +1560,7 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SUB_STYLE
                         }
 
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
                         SelectableOptionRow(
                             label = "Disable Subtitles",
@@ -1472,7 +1586,7 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-                    PlayerRightSheet.SUB_STYLE -> {
+                                        PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1567,7 +1681,134 @@ fun VideoPlayerScreen(
             }
         }
     }
-    if (playbackErrorMessage != null) {
+        if (showInAppSubBrowser) {
+        val initialDir = remember(currentVideo.path) {
+            val parent = File(currentVideo.path).parentFile
+            if (parent != null && parent.exists() && parent.canRead()) parent
+            else Environment.getExternalStorageDirectory()
+        }
+        var currentDir by remember { mutableStateOf(initialDir) }
+        val allowedExts = remember { setOf("srt", "ass", "ssa", "vtt", "ttml", "xml", "dfxp", "sub", "smi", "sami", "stl") }
+        val entries = remember(currentDir) {
+            val children = try {
+                currentDir.listFiles()?.toList() ?: emptyList()
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val dirs = children.filter { it.isDirectory && !it.name.startsWith(".") }.sortedBy { it.name.lowercase() }
+            val subs = children.filter { it.isFile && it.extension.lowercase() in allowedExts }.sortedBy { it.name.lowercase() }
+            dirs + subs
+        }
+
+        AlertDialog(
+            onDismissRequest = { showInAppSubBrowser = false },
+            containerColor = DarkCard,
+            title = {
+                Column {
+                    Text("Open subtitle file", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = currentDir.absolutePath,
+                        color = RinoxCyan,
+                        fontSize = 11.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val parentDir = currentDir.parentFile
+                    if (parentDir != null && parentDir.canRead()) {
+                        item(key = "folder_up") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.07f))
+                                    .clickable { currentDir = parentDir }
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.DriveFolderUpload, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text("(Folder up)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    if (entries.isEmpty()) {
+                        item(key = "empty_msg") {
+                            Text(
+                                text = "No subtitle files in this folder",
+                                color = Color.Gray,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(vertical = 12.dp)
+                            )
+                        }
+                    } else {
+                        items(entries, key = { it.absolutePath }) { entry ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.White.copy(alpha = 0.05f))
+                                    .clickable {
+                                        if (entry.isDirectory) {
+                                            currentDir = entry
+                                        } else {
+                                            showInAppSubBrowser = false
+                                            customSubUri = Uri.fromFile(entry)
+                                            customSubName = entry.name
+                                            subtitlesDisabled = false
+                                            val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
+                                            engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
+                                            Toast.makeText(context, "Subtitle Loaded: ${entry.name}", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (entry.isDirectory) Icons.Rounded.Folder else Icons.Rounded.Subtitles,
+                                    contentDescription = null,
+                                    tint = if (entry.isDirectory) RinoxBlue else Color(0xFFFFD54F),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = entry.name,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showInAppSubBrowser = false
+                    subPickerLauncher.launch(arrayOf("*/*"))
+                }) {
+                    Text("System Picker", color = RinoxCyan, fontSize = 12.sp)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showInAppSubBrowser = false }) {
+                    Text("Cancel", color = Color.Gray, fontSize = 12.sp)
+                }
+            }
+        )
+        }
+            if (playbackErrorMessage != null) {
         AlertDialog(
             onDismissRequest = {},
             containerColor = DarkCard,
@@ -1589,10 +1830,7 @@ fun VideoPlayerScreen(
             dismissButton = {
                 TextButton(onClick = {
                     playbackErrorMessage = null
-                    BackgroundAudioService.stop(context)
-                    activePlayer = null
-                    engine.release()
-                    onClose()
+                    exitPlayerCleanly()
                 }) {
                     Text("Close", color = Color(0xFFEF5350))
                 }
