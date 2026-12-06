@@ -42,6 +42,11 @@ class RinoxPlayerEngine(private val context: Context) {
     private var nativeEqualizer: Equalizer? = null
     var activeDecoderMode: String = "HW"
         private set
+    private var ioRecoveryAttempts: Int = 0
+
+    fun resetIoRecoveryCount() {
+        ioRecoveryAttempts = 0
+    }
 
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
         val lower = fileNameOrUri.lowercase()
@@ -124,6 +129,7 @@ class RinoxPlayerEngine(private val context: Context) {
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
         onErrorFallback: (String) -> Unit,
+        onIoGlitchRecover: (Long) -> Unit,
         onFatalError: (String) -> Unit,
         onVideoEnded: () -> Unit,
         onTracksChanged: () -> Unit
@@ -145,12 +151,12 @@ class RinoxPlayerEngine(private val context: Context) {
         val lowRam = isLowMemoryDevice()
         val minBufMs = if (lowRam) 8_000 else 15_000
         val maxBufMs = if (lowRam) 25_000 else 50_000
-        val playbackStartMs = if (smoothPerformanceMode) 1_200 else 800
-        val rebufferMs = if (smoothPerformanceMode) 2_500 else 1_800
+        val playbackStartMs = if (smoothPerformanceMode) 1_000 else 650
+        val rebufferMs = if (smoothPerformanceMode) 2_000 else 1_400
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
-            .setBackBuffer(4_000, true)
+            .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -179,11 +185,23 @@ class RinoxPlayerEngine(private val context: Context) {
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setSeekParameters(SeekParameters.PREVIOUS_SYNC)
             .build()
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                val isIoError = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+
+                if (isIoError && ioRecoveryAttempts < 3) {
+                    ioRecoveryAttempts += 1
+                    val resumePos = player.currentPosition.coerceAtLeast(0L)
+                    onIoGlitchRecover(resumePos)
+                    return
+                }
+
                 when (activeDecoderMode) {
                     "HW" -> onErrorFallback("HW+")
                     "HW+" -> onErrorFallback("SW")
@@ -194,7 +212,9 @@ class RinoxPlayerEngine(private val context: Context) {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) {
+                if (playbackState == Player.STATE_READY) {
+                    ioRecoveryAttempts = 0
+                } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
                 }
             }
@@ -213,7 +233,8 @@ class RinoxPlayerEngine(private val context: Context) {
         startPositionMs: Long,
         autoLoadSubtitles: Boolean,
         customSubUri: Uri? = null,
-        customSubName: String? = null
+        customSubName: String? = null,
+        preferDirectFileUri: Boolean = true
     ) {
         val player = exoPlayer ?: return
         val subConfigs = mutableListOf<MediaItem.SubtitleConfiguration>()
@@ -276,8 +297,15 @@ class RinoxPlayerEngine(private val context: Context) {
                 .build()
         }
 
+        val resolvedMediaUri = if (preferDirectFileUri && videoPath.isNotEmpty()) {
+            val localFile = File(videoPath)
+            if (localFile.exists() && localFile.canRead()) Uri.fromFile(localFile) else uri
+        } else {
+            uri
+        }
+
         val mediaItem = MediaItem.Builder()
-            .setUri(uri)
+            .setUri(resolvedMediaUri)
             .setSubtitleConfigurations(subConfigs)
             .build()
 
