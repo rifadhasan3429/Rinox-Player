@@ -38,10 +38,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -70,6 +69,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -650,6 +650,7 @@ fun VideoPlayerScreen(
 
     BackHandler {
         when {
+            showAiTranslateDialog && isTranslatingSub -> isAiPillMinimized = true
             showAiTranslateDialog -> showAiTranslateDialog = false
             onlineSubResults != null -> onlineSubResults = null
             showOnlineSubDialog -> showOnlineSubDialog = false
@@ -1162,7 +1163,7 @@ fun VideoPlayerScreen(
                             )
                         }
                     } else {
-                                                  LazyRow(
+                                                   LazyRow(
                             modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Top
@@ -1649,7 +1650,7 @@ fun VideoPlayerScreen(
                             ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
                         }
                                         }
-                                                            PlayerRightSheet.SPEED -> {
+                                                     PlayerRightSheet.SPEED -> {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { spd ->
                             SelectableOptionRow(
                                 label = "${spd}x",
@@ -1974,7 +1975,7 @@ fun VideoPlayerScreen(
                         }
                     }
                 } else {
-                                                val list = onlineSubResults!!
+                                              val list = onlineSubResults!!
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f, fill = false)
@@ -2065,7 +2066,7 @@ fun VideoPlayerScreen(
             }
         }
         }
-                if (showAiTranslateDialog) {
+            if (showAiTranslateDialog) {
         var targetLang by remember { mutableStateOf("bn") }
         val sourceSub = remember(activeLocalSubFile, currentVideo.path) { findMatchingExternalSubFile() }
 
@@ -2147,8 +2148,8 @@ fun VideoPlayerScreen(
                             Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.Gray, modifier = Modifier.size(18.dp))
                         }
                     }
-                    
-                      if (sourceSub == null) {
+
+                    if (sourceSub == null) {
                         Text(
                             text = "First download an online subtitle or open an .srt subtitle file, then tap AI Subtitle Translation to convert it into Bengali, English, or any language!",
                             color = Color.LightGray,
@@ -2171,7 +2172,7 @@ fun VideoPlayerScreen(
                             }
                         }
                     } else {
-                        Text(
+                                                Text(
                             text = "Source: ${sourceSub.name}",
                             color = RinoxCyan,
                             fontSize = 11.sp,
@@ -2208,7 +2209,7 @@ fun VideoPlayerScreen(
                             }
                         }
 
-                                                if (isTranslatingSub) {
+                        if (isTranslatingSub) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Translating with AI... $translateProgressPct%", color = RinoxCyan, fontSize = 11.sp)
                                 LinearProgressIndicator(
@@ -2272,59 +2273,6 @@ fun VideoPlayerScreen(
                                     Text("TRANSLATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-                }
-                
-                                        if (isTranslatingSub) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Translating with AI... $translateProgressPct%", color = RinoxCyan, fontSize = 11.sp)
-                            LinearProgressIndicator(
-                                progress = { (translateProgressPct / 100f).coerceIn(0f, 1f) },
-                                color = RinoxCyan,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(enabled = !isTranslatingSub, onClick = { showAiTranslateDialog = false }) {
-                            Text("CANCEL", color = Color.Gray, fontSize = 12.sp)
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Button(
-                            enabled = !isTranslatingSub,
-                            onClick = {
-                                isTranslatingSub = true
-                                translateProgressPct = 0
-                                scope.launch {
-                                    val translatedFile = OnlineSubtitleEngine.translateSubtitleFile(
-                                        context = context,
-                                        sourceFile = sourceSub,
-                                        targetLangCode = targetLang,
-                                        onProgress = { pct -> translateProgressPct = pct }
-                                    )
-                                    isTranslatingSub = false
-                                    if (translatedFile != null) {
-                                        activeLocalSubFile = translatedFile
-                                        customSubUri = Uri.fromFile(translatedFile)
-                                        customSubName = translatedFile.name
-                                        subtitlesDisabled = false
-                                        showAiTranslateDialog = false
-                                        val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
-                                        engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
-                                        Toast.makeText(context, "AI Translated Subtitle Applied!", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, "Translation failed. Check internet or .srt format.", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
-                        ) {
-                            Text("TRANSLATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                 }
@@ -2439,7 +2387,7 @@ fun VideoPlayerScreen(
                             }
                         }
                     }
-                                        if (entries.isEmpty()) {
+                    if (entries.isEmpty()) {
                         item(key = "empty_msg") {
                             Text(
                                 text = "No subtitle files in this folder",
