@@ -61,6 +61,35 @@ class SettingsManager(context: Context) {
             apply()
         }
     }
+    fun getSavedPlayerBrightness(): Float {
+        return prefs.getFloat("player_brightness_pct", -1f)
+    }
+
+    fun savePlayerBrightness(percent: Float) {
+        prefs.edit().putFloat("player_brightness_pct", percent.coerceIn(1f, 100f)).apply()
+    }
+
+    fun saveBrowserViewAndSort(viewModeName: String, sortOptionName: String, sortDirName: String) {
+        prefs.edit().apply {
+            putString("browser_view_mode", viewModeName)
+            putString("browser_sort_option", sortOptionName)
+            putString("browser_sort_direction", sortDirName)
+            apply()
+        }
+    }
+
+    fun getSavedViewModeName(): String {
+        return prefs.getString("browser_view_mode", BrowserViewMode.ALL_FOLDERS.name) ?: BrowserViewMode.ALL_FOLDERS.name
+    }
+
+    fun getSavedSortOptionName(): String {
+        return prefs.getString("browser_sort_option", SortOption.TITLE.name) ?: SortOption.TITLE.name
+    }
+
+    fun getSavedSortDirectionName(): String {
+        return prefs.getString("browser_sort_direction", SortDirection.ASCENDING.name) ?: SortDirection.ASCENDING.name
+    }
+
     fun getCachedFps(path: String): Int {
         return prefs.getInt("fps_$path", -1)
     }
