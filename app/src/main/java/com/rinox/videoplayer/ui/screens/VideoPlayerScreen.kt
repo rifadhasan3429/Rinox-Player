@@ -91,6 +91,8 @@ import com.rinox.videoplayer.data.AppSettings
 import com.rinox.videoplayer.data.SettingsManager
 import com.rinox.videoplayer.data.VideoItem
 import com.rinox.videoplayer.player.BackgroundAudioService
+import com.rinox.videoplayer.player.OnlineSubtitleEngine
+import com.rinox.videoplayer.player.OnlineSubtitleItem
 import com.rinox.videoplayer.player.RinoxPlayerEngine
 import com.rinox.videoplayer.player.TrackInfoItem
 import com.rinox.videoplayer.ui.theme.DarkCard
@@ -98,6 +100,7 @@ import com.rinox.videoplayer.ui.theme.RinoxBlue
 import com.rinox.videoplayer.ui.theme.RinoxCyan
 import com.rinox.videoplayer.utils.FormatUtils
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
@@ -111,7 +114,6 @@ private enum class PlayerRightSheet {
 private enum class ActiveEdgeHud {
     NONE, VOLUME, BRIGHTNESS
 }
-
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedVideoSurfaceLayer(
@@ -182,6 +184,7 @@ fun VideoPlayerScreen(
     val context = LocalContext.current
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
     var currentIndex by remember { mutableIntStateOf(initialIndex.coerceIn(0, (playlist.size - 1).coerceAtLeast(0))) }
     val currentVideo = playlist.getOrNull(currentIndex) ?: return
@@ -197,6 +200,12 @@ fun VideoPlayerScreen(
     var quickRowExpanded by remember { mutableStateOf(false) }
     var activeRightSheet by remember { mutableStateOf(PlayerRightSheet.NONE) }
     var showInAppSubBrowser by remember { mutableStateOf(false) }
+        var showOnlineSubDialog by remember { mutableStateOf(false) }
+    var onlineSubResults by remember { mutableStateOf<List<OnlineSubtitleItem>?>(null) }
+    var showAiTranslateDialog by remember { mutableStateOf(false) }
+    var isTranslatingSub by remember { mutableStateOf(false) }
+    var translateProgressPct by remember { mutableIntStateOf(0) }
+    var activeLocalSubFile by remember { mutableStateOf<File?>(null) }
 
     var isLocked by remember { mutableStateOf(false) }
     var lockIconVisible by remember { mutableStateOf(false) }
@@ -209,7 +218,8 @@ fun VideoPlayerScreen(
     var loopMode by remember { mutableIntStateOf(0) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
-        var abPointAMs by remember { mutableLongStateOf(-1L) }
+
+    var abPointAMs by remember { mutableLongStateOf(-1L) }
     var abPointBMs by remember { mutableLongStateOf(-1L) }
 
     var resumeBannerPosMs by remember { mutableLongStateOf(0L) }
@@ -220,8 +230,7 @@ fun VideoPlayerScreen(
 
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
     var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
-
-    var customSubUri by remember { mutableStateOf<Uri?>(null) }
+        var customSubUri by remember { mutableStateOf<Uri?>(null) }
     var customSubName by remember { mutableStateOf<String?>(null) }
     var dynamicSubSizeSp by remember { mutableFloatStateOf(settings.subFontSize.toFloat().coerceIn(10f, 54f)) }
     var subTextColorIndex by remember { mutableIntStateOf(0) }
@@ -235,10 +244,20 @@ fun VideoPlayerScreen(
     var subOffsetY by remember { mutableFloatStateOf(0f) }
     var subtitlesDisabled by remember { mutableStateOf(false) }
     var audioDisabled by remember { mutableStateOf(false) }
-        val subPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+
+    val subPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             try {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {}
+            try {
+                val cachedCopy = File(context.cacheDir, "picked_sub_${System.currentTimeMillis()}.srt")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    cachedCopy.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (cachedCopy.exists() && cachedCopy.length() > 10L) {
+                    activeLocalSubFile = cachedCopy
+                }
             } catch (_: Exception) {}
             customSubUri = uri
             customSubName = uri.lastPathSegment ?: "External Subtitle"
@@ -248,8 +267,7 @@ fun VideoPlayerScreen(
             Toast.makeText(context, "Subtitle Loaded: $customSubName", Toast.LENGTH_SHORT).show()
         }
     }
-
-    val aspectModes = listOf(
+        val aspectModes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit",
         AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretch",
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Crop",
@@ -312,6 +330,23 @@ fun VideoPlayerScreen(
         onClose()
     }
 
+    fun findMatchingExternalSubFile(): File? {
+        activeLocalSubFile?.let { if (it.exists() && it.canRead()) return it }
+        if (currentVideo.path.isEmpty()) return null
+        return try {
+            val videoFile = File(currentVideo.path)
+            val parent = videoFile.parentFile ?: return null
+            val base = videoFile.nameWithoutExtension
+            val exts = listOf("srt", "vtt", "ass", "ssa")
+            exts.firstNotNullOfOrNull { ext ->
+                val f = File(parent, "$base.$ext")
+                if (f.exists() && f.canRead()) f else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun captureScreenshot() {
         try {
             val bmp = textureViewRef?.bitmap
@@ -331,8 +366,7 @@ fun VideoPlayerScreen(
             Toast.makeText(context, "Screenshot failed", Toast.LENGTH_SHORT).show()
         }
     }
-
-    LaunchedEffect(Unit) {
+        LaunchedEffect(Unit) {
         val savedPct = settingsManager.getSavedPlayerBrightness()
         if (savedPct in 1f..100f) {
             activity?.window?.attributes = activity?.window?.attributes?.apply {
@@ -356,7 +390,8 @@ fun VideoPlayerScreen(
         }
         controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     }
-        LaunchedEffect(sleepTimerMinutes) {
+
+    LaunchedEffect(sleepTimerMinutes) {
         if (sleepTimerMinutes > 0) {
             sleepRemainingSec = sleepTimerMinutes * 60
             while (sleepRemainingSec > 0) {
@@ -378,8 +413,7 @@ fun VideoPlayerScreen(
             showResumeBanner = false
         }
     }
-
-    DisposableEffect(Unit) {
+        DisposableEffect(Unit) {
         val mediaSession = MediaSession(context, "RinoxPlayerMediaGuard").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
@@ -419,7 +453,8 @@ fun VideoPlayerScreen(
             } catch (_: Exception) {}
         }
     }
-        LaunchedEffect(currentVideo.path) {
+
+    LaunchedEffect(currentVideo.path) {
         zoomScaleState.floatValue = 1f
         panXState.floatValue = 0f
         panYState.floatValue = 0f
@@ -427,8 +462,10 @@ fun VideoPlayerScreen(
         subtitlesDisabled = false
         audioDisabled = false
         customSubUri = null; customSubName = null
+        activeLocalSubFile = null
         playbackErrorMessage = null
         abPointAMs = -1L; abPointBMs = -1L
+        engine.resetIoRecoveryCount()
         liveFps = (currentVideo.fps?.roundToInt() ?: 30).coerceAtLeast(24)
         durationState.longValue = currentVideo.durationMs.coerceAtLeast(1L)
         if (currentVideo.width > 0 && currentVideo.height > 0) {
@@ -440,8 +477,7 @@ fun VideoPlayerScreen(
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
-
-    LaunchedEffect(isLocked, lockIconVisible) {
+        LaunchedEffect(isLocked, lockIconVisible) {
         if (isLocked && lockIconVisible) {
             delay(2000L)
             lockIconVisible = false
@@ -468,7 +504,8 @@ fun VideoPlayerScreen(
             engine.release()
         }
     }
-        DisposableEffect(lifecycleOwner, backgroundPlayEnabled, currentVideo.displayName) {
+
+    DisposableEffect(lifecycleOwner, backgroundPlayEnabled, currentVideo.displayName) {
         val observer = LifecycleEventObserver { _, event ->
             val inPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 activity?.isInPictureInPictureMode == true
@@ -491,8 +528,7 @@ fun VideoPlayerScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-
-    LaunchedEffect(currentVideo.path, decoderMode) {
+        LaunchedEffect(currentVideo.path, decoderMode) {
         val savedPos = if (settings.resumePlayback) {
             context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
                 .getLong(currentVideo.path, 0L)
@@ -511,6 +547,17 @@ fun VideoPlayerScreen(
             onErrorFallback = { fallbackMode ->
                 decoderMode = fallbackMode
                 Toast.makeText(context, "Switched to $fallbackMode Decoder", Toast.LENGTH_SHORT).show()
+            },
+            onIoGlitchRecover = { resumePosMs ->
+                engine.prepareMedia(
+                    uri = currentVideo.uri,
+                    videoPath = currentVideo.path,
+                    startPositionMs = resumePosMs,
+                    autoLoadSubtitles = settings.autoLoadSubtitles,
+                    customSubUri = customSubUri,
+                    customSubName = customSubName,
+                    preferDirectFileUri = false
+                )
             },
             onFatalError = { reason ->
                 playbackErrorMessage = reason
@@ -551,8 +598,8 @@ fun VideoPlayerScreen(
         if (selectedEqPreset >= 0) engine.applyEqualizerPreset(selectedEqPreset)
         settingsManager.markVideoWatched(currentVideo.path)
         settingsManager.saveLastPlayedPath(currentVideo.path)
-    }
-        LaunchedEffect(currentVideo.path) {
+        }
+            LaunchedEffect(currentVideo.path) {
         val posPrefs = context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
         var lastSavedTick = 0L
         while (true) {
@@ -589,8 +636,8 @@ fun VideoPlayerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, isPlaying, activeRightSheet, showInAppSubBrowser) {
-        if (controlsVisible && isPlaying && activeRightSheet == PlayerRightSheet.NONE && !showInAppSubBrowser) {
+    LaunchedEffect(controlsVisible, isPlaying, activeRightSheet, showInAppSubBrowser, showOnlineSubDialog, showAiTranslateDialog) {
+        if (controlsVisible && isPlaying && activeRightSheet == PlayerRightSheet.NONE && !showInAppSubBrowser && !showOnlineSubDialog && !showAiTranslateDialog) {
             delay(3800L)
             controlsVisible = false
         }
@@ -598,6 +645,9 @@ fun VideoPlayerScreen(
 
     BackHandler {
         when {
+            showAiTranslateDialog -> showAiTranslateDialog = false
+            onlineSubResults != null -> onlineSubResults = null
+            showOnlineSubDialog -> showOnlineSubDialog = false
             showInAppSubBrowser -> showInAppSubBrowser = false
             activeRightSheet != PlayerRightSheet.NONE -> activeRightSheet = PlayerRightSheet.NONE
             isLocked -> lockIconVisible = true
@@ -634,12 +684,12 @@ fun VideoPlayerScreen(
             panYState = panYState,
             onTextureReady = { tv -> textureViewRef = tv }
         )
-                val boundPlayer = activePlayer
+
+        val boundPlayer = activePlayer
         val boundSubSize = dynamicSubSizeSp
         val boundSubPadding = effectiveSubPadding
         val boundEmbedded = subEmbeddedStylesEnabled
-
-        AndroidView(
+                AndroidView(
             factory = { ctx ->
                 SubtitleView(ctx).apply {
                     layoutParams = FrameLayout.LayoutParams(
@@ -835,6 +885,8 @@ fun VideoPlayerScreen(
                             var lockedMode = 0
                             var lastAppliedVol = -1
                             var brightnessChanged = false
+                            var lastSeekDispatchTime = 0L
+                            var pendingSeekPos = -1L
 
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -843,6 +895,9 @@ fun VideoPlayerScreen(
                                         hudText = null
                                         activeEdgeHud = ActiveEdgeHud.NONE
                                         if (brightnessChanged) settingsManager.savePlayerBrightness(smoothBrightness)
+                                        if (lockedMode == 3 && pendingSeekPos >= 0L) {
+                                            activePlayer?.seekTo(pendingSeekPos)
+                                        }
                                     }
                                     break
                                 }
@@ -852,6 +907,10 @@ fun VideoPlayerScreen(
                                         hudText = null
                                         activeEdgeHud = ActiveEdgeHud.NONE
                                         if (brightnessChanged) settingsManager.savePlayerBrightness(smoothBrightness)
+                                        if (lockedMode == 3 && pendingSeekPos >= 0L) {
+                                            activePlayer?.seekTo(pendingSeekPos)
+                                            currentPosState.longValue = pendingSeekPos
+                                        }
                                     }
                                     break
                                 }
@@ -860,7 +919,7 @@ fun VideoPlayerScreen(
                                 totalDx += dx
                                 totalDy += dy
 
-                                if (lockedMode == 0 && (abs(totalDx) > 16f || abs(totalDy) > 16f)) {
+                                if (lockedMode == 0 && (abs(totalDx) > 14f || abs(totalDy) > 14f)) {
                                     lockedMode = if (abs(totalDx) >= abs(totalDy)) {
                                         3
                                     } else if (settings.enableEdgeSwipes && startX < w * 0.5f) {
@@ -899,12 +958,17 @@ fun VideoPlayerScreen(
                                         }
                                         3 -> {
                                             activeEdgeHud = ActiveEdgeHud.NONE
+                                            val basePos = if (pendingSeekPos >= 0L) pendingSeekPos else currentPosState.longValue
                                             val seekDeltaMs = ((dx / w) * 45000L).toLong()
-                                            val newPos = ((activePlayer?.currentPosition ?: 0L) + seekDeltaMs)
-                                                .coerceIn(0L, durationState.longValue)
-                                            activePlayer?.seekTo(newPos)
+                                            val newPos = (basePos + seekDeltaMs).coerceIn(0L, durationState.longValue)
+                                            pendingSeekPos = newPos
                                             currentPosState.longValue = newPos
                                             hudText = FormatUtils.formatDuration(newPos)
+                                            val nowMs = System.currentTimeMillis()
+                                            if (nowMs - lastSeekDispatchTime >= 45L) {
+                                                lastSeekDispatchTime = nowMs
+                                                activePlayer?.seekTo(newPos)
+                                            }
                                         }
                                     }
                                 }
@@ -1093,7 +1157,7 @@ fun VideoPlayerScreen(
                             )
                         }
                     } else {
-                                                    LazyRow(
+                                                  LazyRow(
                             modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.Top
@@ -1501,8 +1565,7 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SPEED
                         }
                     }
-
-                    PlayerRightSheet.AUDIO -> {
+                                        PlayerRightSheet.AUDIO -> {
                         if (audioTracks.isEmpty()) {
                             SelectableOptionRow(
                                 label = "Audio track #1 - Default",
@@ -1580,8 +1643,8 @@ fun VideoPlayerScreen(
                                 modifier = Modifier.size(30.dp)
                             ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
                         }
-                    }
-                                        PlayerRightSheet.SPEED -> {
+                                        }
+                                                            PlayerRightSheet.SPEED -> {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { spd ->
                             SelectableOptionRow(
                                 label = "${spd}x",
@@ -1630,8 +1693,7 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-
-                    PlayerRightSheet.SUBTITLES -> {
+                                        PlayerRightSheet.SUBTITLES -> {
                         subTracks.forEach { tr ->
                             SelectableOptionRow(
                                 label = tr.label,
@@ -1664,11 +1726,12 @@ fun VideoPlayerScreen(
                         }
                         PanelActionRow(Icons.Rounded.Language, "Online subtitles") {
                             activeRightSheet = PlayerRightSheet.NONE
-                            try {
-                                val subSiteUrl = "https://opensubtitles.org"
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(subSiteUrl))
-                                context.startActivity(intent)
-                            } catch (_: Exception) {}
+                            onlineSubResults = null
+                            showOnlineSubDialog = true
+                        }
+                        PanelActionRow(Icons.Rounded.Translate, "AI Subtitle Translation") {
+                            activeRightSheet = PlayerRightSheet.NONE
+                            showAiTranslateDialog = true
                         }
                         PanelActionRow(Icons.Rounded.TextFields, "Size, Style & Position") {
                             activeRightSheet = PlayerRightSheet.SUB_STYLE
@@ -1706,8 +1769,8 @@ fun VideoPlayerScreen(
                                 modifier = Modifier.size(28.dp)
                             ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
                         }
-                    }
-                                        PlayerRightSheet.SUB_STYLE -> {
+                                        }
+                                                            PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1789,7 +1852,353 @@ fun VideoPlayerScreen(
             }
         }
     }
-        if (showInAppSubBrowser) {
+        if (showOnlineSubDialog) {
+        var searchText by remember(currentVideo.displayName) {
+            mutableStateOf(OnlineSubtitleEngine.extractCleanSearchQuery(currentVideo.displayName))
+        }
+        var selectedLangCode by remember { mutableStateOf("all") }
+        var isSearchingOnline by remember { mutableStateOf(false) }
+        var selectedOnlineItem by remember { mutableStateOf<OnlineSubtitleItem?>(null) }
+        var isDownloadingSub by remember { mutableStateOf(false) }
+
+        Dialog(
+            onDismissRequest = {
+                if (!isSearchingOnline && !isDownloadingSub) {
+                    showOnlineSubDialog = false
+                    onlineSubResults = null
+                }
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.90f)
+                    .heightIn(max = 430.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xF5111622))
+                    .border(1.dp, RinoxBlue.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Language, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = if (onlineSubResults == null) "Get subtitles online" else "Subtitles (${onlineSubResults!!.size})",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = {
+                            showOnlineSubDialog = false
+                            onlineSubResults = null
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.Gray, modifier = Modifier.size(18.dp))
+                    }
+                }
+                                if (onlineSubResults == null) {
+                    Text(
+                        text = "Search across OpenSubtitles, SubDL & multi-source databases:",
+                        color = Color.LightGray,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = searchText,
+                        onValueChange = { searchText = it },
+                        singleLine = true,
+                        label = { Text("Movie / Series name", fontSize = 12.sp) },
+                        trailingIcon = {
+                            if (searchText.isNotEmpty()) {
+                                IconButton(onClick = { searchText = "" }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(OnlineSubtitleEngine.SEARCH_LANGUAGES) { (code, label) ->
+                            FilterChip(
+                                selected = selectedLangCode == code,
+                                onClick = { selectedLangCode = code },
+                                label = { Text(label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    if (isSearchingOnline) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(color = RinoxCyan, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("Searching all subtitle sites...", color = RinoxCyan, fontSize = 12.sp)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { showOnlineSubDialog = false }) {
+                            Text("CANCEL", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            enabled = searchText.trim().isNotEmpty() && !isSearchingOnline,
+                            onClick = {
+                                isSearchingOnline = true
+                                scope.launch {
+                                    val found = OnlineSubtitleEngine.searchAllSources(searchText, selectedLangCode)
+                                    isSearchingOnline = false
+                                    if (found.isEmpty()) {
+                                        Toast.makeText(context, "No subtitles found. Try shorter title!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        onlineSubResults = found
+                                        selectedOnlineItem = found.firstOrNull()
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
+                        ) {
+                            Text("SEARCH", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                } else {
+                                                val list = onlineSubResults!!
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .heightIn(max = 250.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(list, key = { it.id }) { subItem ->
+                            val isSel = selectedOnlineItem?.id == subItem.id
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isSel) RinoxBlue.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
+                                    .border(1.dp, if (isSel) RinoxCyan else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                    .clickable { selectedOnlineItem = subItem }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = subItem.fileName,
+                                        color = Color.White,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "${subItem.languageName} • ${subItem.sizeLabel} • ${subItem.sourceSite}",
+                                        color = RinoxCyan,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = if (isSel) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (isSel) RinoxCyan else Color.Gray,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { onlineSubResults = null }) {
+                            Text("BACK", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            enabled = selectedOnlineItem != null && !isDownloadingSub,
+                            onClick = {
+                                val target = selectedOnlineItem ?: return@Button
+                                isDownloadingSub = true
+                                scope.launch {
+                                    val savedFile = OnlineSubtitleEngine.downloadSubtitleToCache(context, target)
+                                    isDownloadingSub = false
+                                    if (savedFile != null) {
+                                        activeLocalSubFile = savedFile
+                                        customSubUri = Uri.fromFile(savedFile)
+                                        customSubName = savedFile.name
+                                        subtitlesDisabled = false
+                                        showOnlineSubDialog = false
+                                        onlineSubResults = null
+                                        val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
+                                        engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
+                                        Toast.makeText(context, "Loaded: ${savedFile.name}", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Download failed. Try another subtitle.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
+                        ) {
+                            Text(
+                                text = if (isDownloadingSub) "DOWNLOADING..." else "DOWNLOAD",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        }
+            if (showAiTranslateDialog) {
+        var targetLang by remember { mutableStateOf("bn") }
+        val sourceSub = remember(activeLocalSubFile, currentVideo.path) { findMatchingExternalSubFile() }
+
+        Dialog(
+            onDismissRequest = { if (!isTranslatingSub) showAiTranslateDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth(0.88f)
+                    .heightIn(max = 420.dp)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xF5111622))
+                    .border(1.dp, RinoxCyan.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Translate, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("AI Subtitle Translation", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { if (!isTranslatingSub) showAiTranslateDialog = false }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.Gray, modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                if (sourceSub == null) {
+                    Text(
+                        text = "First download an online subtitle or open an .srt subtitle file, then tap AI Subtitle Translation to convert it into Bengali, English, or any language!",
+                        color = Color.LightGray,
+                        fontSize = 12.sp
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { showAiTranslateDialog = false }) {
+                            Text("CLOSE", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                showAiTranslateDialog = false
+                                onlineSubResults = null
+                                showOnlineSubDialog = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
+                        ) {
+                            Text("GET ONLINE SUBTITLE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                                        Text(
+                        text = "Source: ${sourceSub.name}",
+                        color = RinoxCyan,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .heightIn(max = 220.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(OnlineSubtitleEngine.TRANSLATE_LANGUAGES) { (code, label) ->
+                            val selected = targetLang == code
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) RinoxBlue.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
+                                    .border(1.dp, if (selected) RinoxCyan else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                    .clickable { if (!isTranslatingSub) targetLang = code }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (selected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
+                                    contentDescription = null,
+                                    tint = if (selected) RinoxCyan else Color.Gray,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(label, color = Color.White, fontSize = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                            }
+                        }
+                    }
+                                        if (isTranslatingSub) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Translating with AI... $translateProgressPct%", color = RinoxCyan, fontSize = 11.sp)
+                            LinearProgressIndicator(
+                                progress = { (translateProgressPct / 100f).coerceIn(0f, 1f) },
+                                color = RinoxCyan,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(enabled = !isTranslatingSub, onClick = { showAiTranslateDialog = false }) {
+                            Text("CANCEL", color = Color.Gray, fontSize = 12.sp)
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            enabled = !isTranslatingSub,
+                            onClick = {
+                                isTranslatingSub = true
+                                translateProgressPct = 0
+                                scope.launch {
+                                    val translatedFile = OnlineSubtitleEngine.translateSubtitleFile(
+                                        context = context,
+                                        sourceFile = sourceSub,
+                                        targetLangCode = targetLang,
+                                        onProgress = { pct -> translateProgressPct = pct }
+                                    )
+                                    isTranslatingSub = false
+                                    if (translatedFile != null) {
+                                        activeLocalSubFile = translatedFile
+                                        customSubUri = Uri.fromFile(translatedFile)
+                                        customSubName = translatedFile.name
+                                        subtitlesDisabled = false
+                                        showAiTranslateDialog = false
+                                        val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
+                                        engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
+                                        Toast.makeText(context, "AI Translated Subtitle Applied!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Translation failed. Check internet or .srt format.", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
+                        ) {
+                            Text("TRANSLATE", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+            }
+                if (showInAppSubBrowser) {
         val videoParentDir = remember(currentVideo.path, currentVideo.folderPath) {
             val fromPath = if (currentVideo.path.isNotEmpty()) File(currentVideo.path).parentFile else null
             val fromFolder = if (currentVideo.folderPath.isNotEmpty()) File(currentVideo.folderPath) else null
@@ -1897,7 +2306,7 @@ fun VideoPlayerScreen(
                             }
                         }
                     }
-                    if (entries.isEmpty()) {
+                                        if (entries.isEmpty()) {
                         item(key = "empty_msg") {
                             Text(
                                 text = "No subtitle files in this folder",
@@ -1920,6 +2329,7 @@ fun VideoPlayerScreen(
                                             currentDir = entry
                                         } else {
                                             showInAppSubBrowser = false
+                                            activeLocalSubFile = entry
                                             customSubUri = Uri.fromFile(entry)
                                             customSubName = entry.name
                                             subtitlesDisabled = false
@@ -1989,8 +2399,8 @@ fun VideoPlayerScreen(
                 }
             }
         }
-        }
-            if (playbackErrorMessage != null) {
+                }
+                    if (playbackErrorMessage != null) {
         AlertDialog(
             onDismissRequest = {},
             containerColor = DarkCard,
