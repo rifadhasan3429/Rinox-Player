@@ -23,6 +23,7 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import java.io.File
+import java.util.Locale
 
 data class TrackInfoItem(
     val id: String,
@@ -70,6 +71,36 @@ class RinoxPlayerEngine(private val context: Context) {
         }
     }
 
+    private fun formatTrackDisplayName(
+        trackType: @C.TrackType Int,
+        indexOneBased: Int,
+        format: Format
+    ): String {
+        val rawLang = format.language?.trim().orEmpty()
+        val langName = if (rawLang.isNotEmpty() && rawLang != "und") {
+            val display = Locale.forLanguageTag(rawLang).getDisplayLanguage(Locale.ENGLISH)
+            if (display.isNotBlank() && !display.equals(rawLang, ignoreCase = true)) {
+                display.replaceFirstChar { it.uppercaseChar() }
+            } else {
+                rawLang.uppercase(Locale.US)
+            }
+        } else ""
+
+        val rawLabel = format.label?.trim().orEmpty()
+        val prefix = if (trackType == C.TRACK_TYPE_AUDIO) "Audio track #$indexOneBased" else "Subtitle #$indexOneBased"
+        return when {
+            rawLabel.isNotEmpty() && langName.isNotEmpty() && !rawLabel.contains(langName, ignoreCase = true) ->
+                "$prefix - $rawLabel ($langName)"
+            rawLabel.isNotEmpty() && rawLabel.length > 3 ->
+                "$prefix - $rawLabel"
+            langName.isNotEmpty() ->
+                "$prefix - $langName"
+            rawLabel.isNotEmpty() ->
+                "$prefix - ${rawLabel.uppercase(Locale.US)}"
+            else -> prefix
+        }
+    }
+
     private fun buildFriendlyCodecError(error: PlaybackException, videoFormat: Format?, audioFormat: Format?): String {
         val vCodec = videoFormat?.sampleMimeType ?: "unknown"
         val aCodec = audioFormat?.sampleMimeType ?: "unknown"
@@ -89,7 +120,7 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
-fun buildPlayer(
+        fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
         onErrorFallback: (String) -> Unit,
@@ -175,8 +206,8 @@ fun buildPlayer(
 
         exoPlayer = player
         return player
-    }
-    fun prepareMedia(
+        }
+            fun prepareMedia(
         uri: Uri,
         videoPath: String,
         startPositionMs: Long,
@@ -323,7 +354,7 @@ fun buildPlayer(
             if (group.type == trackType) {
                 for (tIdx in 0 until group.length) {
                     val format = group.getTrackFormat(tIdx)
-                    val label = format.label ?: format.language ?: "Track ${result.size + 1}"
+                    val label = formatTrackDisplayName(trackType, result.size + 1, format)
                     result.add(
                         TrackInfoItem(
                             id = "$gIdx-$tIdx",
