@@ -40,7 +40,7 @@
 
 ## 📥 Download Latest Release
 
-Download the latest signed APK directly from [GitHub Releases](https://github.com) or install via **Orion Store**:
+Download the latest signed APK directly from [GitHub Releases](https://github.com/rifadhasan3429/Rinox-Player/releases/tag) or install via **Orion Store**:
 
 | APK Variant | Recommended Devices |
 | :--- | :--- |
