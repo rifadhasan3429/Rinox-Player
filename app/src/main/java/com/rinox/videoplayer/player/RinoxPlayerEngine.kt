@@ -1,5 +1,6 @@
 package com.rinox.videoplayer.player
 
+import android.app.ActivityManager
 import android.content.Context
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -7,6 +8,7 @@ import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -21,6 +23,7 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import java.io.File
+
 data class TrackInfoItem(
     val id: String,
     val label: String,
@@ -28,7 +31,6 @@ data class TrackInfoItem(
     val trackIndex: Int,
     val isSelected: Boolean
 )
-
 @OptIn(UnstableApi::class)
 class RinoxPlayerEngine(private val context: Context) {
 
@@ -52,8 +54,44 @@ class RinoxPlayerEngine(private val context: Context) {
             else -> MimeTypes.APPLICATION_SUBRIP
         }
     }
-    fun buildPlayer(
+
+    private fun isLowMemoryDevice(): Boolean {
+        return try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            if (am != null) {
+                val memInfo = ActivityManager.MemoryInfo()
+                am.getMemoryInfo(memInfo)
+                am.isLowRamDevice || memInfo.totalMem < 3_500_000_000L
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun buildFriendlyCodecError(error: PlaybackException, videoFormat: Format?, audioFormat: Format?): String {
+        val vCodec = videoFormat?.sampleMimeType ?: "unknown"
+        val aCodec = audioFormat?.sampleMimeType ?: "unknown"
+        val res = if (videoFormat != null && videoFormat.width > 0) "${videoFormat.width}x${videoFormat.height}" else ""
+        return when (error.errorCode) {
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                "Video file is missing, moved, or storage permission was revoked."
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ->
+                "Hardware/Software decoder cannot decode stream ($vCodec $res / $aCodec) [${error.errorCodeName}]."
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
+                "Corrupted or unsupported media container format [${error.errorCodeName}]."
+            else ->
+                "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
+        }
+    }
+fun buildPlayer(
         decoderMode: String,
+        smoothPerformanceMode: Boolean = false,
         onErrorFallback: (String) -> Unit,
         onFatalError: (String) -> Unit,
         onVideoEnded: () -> Unit,
@@ -71,9 +109,17 @@ class RinoxPlayerEngine(private val context: Context) {
         val renderersFactory = NextRenderersFactory(context)
             .setExtensionRendererMode(extMode)
             .setEnableDecoderFallback(true)
+            .setAllowedVideoJoiningTimeMs(5000L)
+
+        val lowRam = isLowMemoryDevice()
+        val minBufMs = if (lowRam) 8_000 else 15_000
+        val maxBufMs = if (lowRam) 25_000 else 50_000
+        val playbackStartMs = if (smoothPerformanceMode) 1_200 else 800
+        val rebufferMs = if (smoothPerformanceMode) 2_500 else 1_800
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(2500, 30000, 500, 1000)
+            .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
+            .setBackBuffer(4_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -83,9 +129,14 @@ class RinoxPlayerEngine(private val context: Context) {
                 .setSelectUndeterminedTextLanguage(true)
                 .setAllowVideoMixedMimeTypeAdaptiveness(true)
                 .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                .setAllowVideoNonSeamlessAdaptiveness(true)
+                .setExceedVideoConstraintsIfNecessary(true)
+                .setExceedAudioConstraintsIfNecessary(true)
+                .setExceedRendererCapabilitiesIfNecessary(true)
                 .build()
         }
         trackSelector = selector
+
         val audioAttrs = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -96,6 +147,7 @@ class RinoxPlayerEngine(private val context: Context) {
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
+            .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             .setSeekParameters(SeekParameters.CLOSEST_SYNC)
             .build()
 
@@ -105,20 +157,7 @@ class RinoxPlayerEngine(private val context: Context) {
                     "HW" -> onErrorFallback("HW+")
                     "HW+" -> onErrorFallback("SW")
                     else -> {
-                        val reason = when (error.errorCode) {
-                            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
-                                "Video file is missing or moved from storage."
-                            PlaybackException.ERROR_CODE_DECODING_FAILED,
-                            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-                            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ->
-                                "Unsupported video/audio codec (${error.errorCodeName})."
-                            PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-                            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
-                                "Corrupted or unsupported media container format."
-                            else ->
-                                "${error.localizedMessage ?: "Unknown playback error"} (${error.errorCodeName})"
-                        }
-                        onFatalError(reason)
+                        onFatalError(buildFriendlyCodecError(error, player.videoFormat, player.audioFormat))
                     }
                 }
             }
@@ -218,6 +257,7 @@ class RinoxPlayerEngine(private val context: Context) {
         player.prepare()
         player.playWhenReady = true
     }
+
     fun applySmoothVolume(volumePercent: Int) {
         val player = exoPlayer ?: return
         try {
@@ -254,6 +294,7 @@ class RinoxPlayerEngine(private val context: Context) {
             listOf("Normal", "Bass Boost", "Cinema", "Pop", "Rock", "Vocal")
         }
     }
+
     fun applyEqualizerPreset(presetIndex: Int) {
         val player = exoPlayer ?: return
         try {
@@ -297,6 +338,7 @@ class RinoxPlayerEngine(private val context: Context) {
         }
         return result
     }
+
     fun selectTrack(trackType: @C.TrackType Int, groupIndex: Int, trackIndex: Int) {
         val player = exoPlayer ?: return
         val selector = trackSelector ?: return
