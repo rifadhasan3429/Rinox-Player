@@ -1527,8 +1527,6 @@ fun VideoPlayerScreen(
                     }
                 }
             }
-    }
-    
     
                 AnimatedVisibility(
             visible = activeRightSheet != PlayerRightSheet.NONE && !isInPipMode,
