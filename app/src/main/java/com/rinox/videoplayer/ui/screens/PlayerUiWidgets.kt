@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rinox.videoplayer.ui.theme.RinoxCyan
+import kotlin.math.roundToInt
 
 internal fun Modifier.liquidGlassSurface(
     shape: Shape,
