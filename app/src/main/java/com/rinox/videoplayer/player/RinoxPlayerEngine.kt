@@ -186,6 +186,7 @@ class RinoxPlayerEngine(private val context: Context) {
             .setHandleAudioBecomingNoisy(true)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             .setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
         player.addListener(object : Player.Listener {
