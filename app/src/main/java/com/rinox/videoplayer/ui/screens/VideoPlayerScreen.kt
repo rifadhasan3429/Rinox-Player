@@ -801,7 +801,8 @@ fun VideoPlayerScreen(
                                     zoomScaleState.floatValue = 1f
                                     panXState.floatValue = 0f
                                     panYState.floatValue = 0f
-                                    hudText = "100%"
+                                    zoomHudText = "100%"
+                                    zoomHudTriggerId += 1
                                 } else {
                                     val nextPanX = (panXState.floatValue - focalX) * scaleFactor + focalX + pan.x
                                     val nextPanY = (panYState.floatValue - focalY) * scaleFactor + focalY + pan.y
@@ -810,11 +811,13 @@ fun VideoPlayerScreen(
                                     zoomScaleState.floatValue = newScale
                                     panXState.floatValue = nextPanX.coerceIn(-maxPanX, maxPanX)
                                     panYState.floatValue = nextPanY.coerceIn(-maxPanY, maxPanY)
-                                    hudText = "${(newScale * 100).roundToInt()}%"
+                                    zoomHudText = "${(newScale * 100).roundToInt()}%"
+                                    zoomHudTriggerId += 1
                                 }
                             }
                         }
-                    }
+                                        }
+                                        
                     .pointerInput(currentVideo.path, settings.seekStepSeconds) {
                         detectTapGestures(
                             onTap = { offset ->
@@ -1018,7 +1021,30 @@ fun VideoPlayerScreen(
                     .padding(end = 18.dp)
             )
         }
-
+        AnimatedVisibility(
+            visible = zoomHudVisible && zoomHudText != null && activeEdgeHud == ActiveEdgeHud.NONE && !isInPipMode,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xA6000000))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = zoomHudText ?: "",
+                    style = TextStyle(
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        shadow = Shadow(color = Color.Black, blurRadius = 8f)
+                    )
+                )
+            }
+        }
+        
         if (hudText != null && activeEdgeHud == ActiveEdgeHud.NONE && !isInPipMode) {
             Box(
                 modifier = Modifier
