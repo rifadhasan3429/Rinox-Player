@@ -294,8 +294,11 @@ object OnlineSubtitleEngine {
         }
         return out
     }
-
-    suspend fun downloadSubtitleToCache(context: Context, item: OnlineSubtitleItem): File? = withContext(Dispatchers.IO) {
+    suspend fun downloadSubtitleToCache(
+        context: Context,
+        item: OnlineSubtitleItem,
+        linkedVideoPath: String = ""
+    ): File? = withContext(Dispatchers.IO) {
         try {
             val conn = (URL(item.downloadUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 8000
@@ -311,20 +314,63 @@ object OnlineSubtitleEngine {
             conn.disconnect()
             if (rawBytes.isEmpty()) return@withContext null
 
-            val subDir = File(context.cacheDir, "online_subs").apply { if (!exists()) mkdirs() }
-            val safeName = item.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(60)
+            val subDir = File(context.filesDir, "saved_subs").apply { if (!exists()) mkdirs() }
+            val safeName = item.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(55)
             val finalBytes = extractSubtitleBytes(rawBytes, item.downloadUrl)
             if (finalBytes.isEmpty()) return@withContext null
 
+            val cleanSrtText = normalizeSubtitleText(String(finalBytes, Charsets.UTF_8))
+            if (cleanSrtText.length < 10) return@withContext null
+
             val outFile = File(subDir, "${System.currentTimeMillis()}_${safeName.substringBeforeLast(".")}.srt")
-            FileOutputStream(outFile).use { it.write(finalBytes) }
+            outFile.writeText(cleanSrtText, Charsets.UTF_8)
+
+            if (linkedVideoPath.isNotEmpty() && outFile.exists()) {
+                val prefs = context.getSharedPreferences("rinox_saved_online_subs", Context.MODE_PRIVATE)
+                val oldPath = prefs.getString("sub_path_${linkedVideoPath.hashCode()}", null)
+                if (!oldPath.isNullOrEmpty() && oldPath != outFile.absolutePath) {
+                    runCatching { File(oldPath).delete() }
+                }
+                prefs.edit()
+                    .putString("sub_path_${linkedVideoPath.hashCode()}", outFile.absolutePath)
+                    .putString("vid_path_${outFile.name}", linkedVideoPath)
+                    .apply()
+            }
             if (outFile.exists() && outFile.length() > 10L) outFile else null
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun extractSubtitleBytes(bytes: ByteArray, url: String): ByteArray {
+    fun cleanupOrphanedSubtitles(context: Context) {
+        try {
+            val prefs = context.getSharedPreferences("rinox_saved_online_subs", Context.MODE_PRIVATE)
+            val subDir = File(context.filesDir, "saved_subs")
+            if (!subDir.exists()) return
+            val editor = prefs.edit()
+            var changed = false
+            subDir.listFiles()?.forEach { subFile ->
+                val linkedVid = prefs.getString("vid_path_${subFile.name}", null)
+                if (!linkedVid.isNullOrEmpty() && !File(linkedVid).exists()) {
+                    subFile.delete()
+                    editor.remove("vid_path_${subFile.name}")
+                    editor.remove("sub_path_${linkedVid.hashCode()}")
+                    changed = true
+                }
+            }
+            if (changed) editor.apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun normalizeSubtitleText(raw: String): String {
+        return raw
+            .removePrefix("\uFEFF")
+            .replace("\r\n", "\n")
+            .replace("\r", "\n")
+            .replace(Regex("(\\d{2}:\\d{2}:\\d{2})\\.(\\d{3})"), "$1,$2")
+            .trim()
+    }
+        private fun extractSubtitleBytes(bytes: ByteArray, url: String): ByteArray {
         if (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) {
             return runCatching {
                 GZIPInputStream(bytes.inputStream()).use { it.readBytes() }
@@ -349,7 +395,8 @@ object OnlineSubtitleEngine {
         }
         return bytes
     }
-        suspend fun translateSubtitleFile(
+
+    suspend fun translateSubtitleFile(
         context: Context,
         sourceFile: File,
         targetLangCode: String,
@@ -361,7 +408,7 @@ object OnlineSubtitleEngine {
             val lines = sourceFile.readLines(Charsets.UTF_8)
             if (lines.isEmpty()) return@withContext null
 
-            val outDir = File(context.cacheDir, "translated_subs").apply { if (!exists()) mkdirs() }
+            val outDir = File(context.filesDir, "saved_subs").apply { if (!exists()) mkdirs() }
             val outFile = File(outDir, "${sourceFile.nameWithoutExtension}_$targetLangCode.srt")
 
             val textLineIndices = ArrayList<Int>()
@@ -413,8 +460,8 @@ object OnlineSubtitleEngine {
         } catch (_: Exception) {
             null
         }
-        }
-            private fun translateChunkOnline(text: String, targetLang: String): String? {
+    }
+        private fun translateChunkOnline(text: String, targetLang: String): String? {
         val encoded = URLEncoder.encode(text, "UTF-8")
         val urlStr = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$encoded"
         val raw = fetchJsonString(urlStr) ?: return null
@@ -447,5 +494,5 @@ object OnlineSubtitleEngine {
         }
     }
 
-        private fun Float.roundToInt(): Int = java.lang.Math.round(this)
+    private fun Float.roundToInt(): Int = java.lang.Math.round(this)
 }
