@@ -1536,7 +1536,7 @@ fun VideoPlayerScreen(
                             }
                         }
                     }
-                       
+                        }
                                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
