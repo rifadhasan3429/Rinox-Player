@@ -849,8 +849,9 @@ fun VideoPlayerScreen(
             panXState = panXState,
             panYState = panYState,
             onSurfaceReady = { sv -> surfaceViewRef = sv }
-
-        IsolatedSubtitleLayer(
+            )
+        
+            IsolatedSubtitleLayer(
             boundPlayer = activePlayer,
             dynamicSubSizeSp = dynamicSubSizeSp,
             subTextColorIndex = subTextColorIndex,
