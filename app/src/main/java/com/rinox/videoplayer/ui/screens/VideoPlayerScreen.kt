@@ -1508,137 +1508,7 @@ fun VideoPlayerScreen(
                         ) {
                             Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect Ratio", tint = Color.White, modifier = Modifier.size(21.dp))
                         }
-
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            IconButton(
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (showResumeBanner && resumeBannerPosMs > 5000L) {
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.Start)
-                                .padding(start = 4.dp, bottom = 2.dp)
-                                .liquidGlassSurface(shape = RoundedCornerShape(12.dp), darkGlass = true)
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.Close,
-                                contentDescription = "Dismiss",
-                                tint = Color.White,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clickable { showResumeBanner = false }
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "Continue from where you stopped. ",
-                                color = Color.White,
-                                fontSize = 12.sp
-                            )
-                            Text(
-                                text = "START OVER",
-                                color = RinoxCyan,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable {
-                                    activePlayer?.seekTo(0L)
-                                    currentPosState.longValue = 0L
-                                    showResumeBanner = false
-                                }
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassSurface(shape = CircleShape, darkGlass = true)
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        IsolatedPlayerSeekBar(
-                            currentPosState = currentPosState,
-                            durationState = durationState,
-                            seekBarFlat = seekBarFlat,
-                            showRemainingTime = showRemainingTime,
-                            onSeek = { pos ->
-                                currentPosState.longValue = pos
-                                activePlayer?.seekTo(pos)
-                            },
-                            onToggleRemaining = { showRemainingTime = !showRemainingTime }
-                        )
-                    }
-                                        Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        IconButton(
-                            onClick = { isLocked = true; lockIconVisible = true; controlsVisible = false; quickRowExpanded = false },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .liquidGlassSurface(shape = CircleShape)
-                        ) {
-                            Icon(Icons.Rounded.LockOpen, contentDescription = "Lock", tint = Color.White, modifier = Modifier.size(19.dp))
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .liquidGlassSurface(shape = CircleShape)
-                                .padding(horizontal = 10.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = { if (currentIndex > 0) currentIndex -= 1 },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Prev", tint = Color.White, modifier = Modifier.size(26.dp))
-                            }
-                            IconButton(
-                                onClick = { activePlayer?.let { if (it.isPlaying) it.pause() else it.play() } },
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(
-                                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "PlayPause",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { if (currentIndex + 1 < playlist.size) currentIndex += 1 },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(26.dp))
-                            }
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    zoomScaleState.floatValue = 1f
-                                    panXState.floatValue = 0f
-                                    panYState.floatValue = 0f
-                                    aspectIndex = (aspectIndex + 1) % aspectModes.size
-                                    Toast.makeText(context, aspectModes[aspectIndex].second, Toast.LENGTH_SHORT).show()
-                                },
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .liquidGlassSurface(shape = CircleShape)
-                            ) {
-                                Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect Ratio", tint = Color.White, modifier = Modifier.size(19.dp))
-                            }
-
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                 IconButton(
                                     onClick = {
                                         try {
@@ -1657,8 +1527,9 @@ fun VideoPlayerScreen(
                     }
                 }
             }
-                                }
-                                
+    }
+    
+    
                 AnimatedVisibility(
             visible = activeRightSheet != PlayerRightSheet.NONE && !isInPipMode,
             enter = slideInHorizontally { it } + fadeIn(),
