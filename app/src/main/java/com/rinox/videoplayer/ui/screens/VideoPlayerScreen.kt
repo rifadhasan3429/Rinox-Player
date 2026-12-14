@@ -1438,18 +1438,7 @@ fun VideoPlayerScreen(
                         },
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = { isLocked = true; lockIconVisible = true; controlsVisible = false; quickRowExpanded = false },
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(Icons.Rounded.LockOpen, contentDescription = "Lock", tint = Color.White, modifier = Modifier.size(21.dp))
-                        }
-
+                    
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
