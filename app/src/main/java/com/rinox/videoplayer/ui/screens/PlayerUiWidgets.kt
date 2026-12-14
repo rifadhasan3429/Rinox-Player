@@ -14,9 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -28,55 +26,32 @@ import androidx.compose.ui.unit.sp
 import com.rinox.videoplayer.ui.theme.RinoxCyan
 import kotlin.math.roundToInt
 
+private val GlassFillDefault = Color(0x2EFFFFFF)
+private val GlassRimDefault = Color(0x52FFFFFF)
+private val GlassFillDark = Color(0xC4101520)
+private val GlassRimDark = Color(0x3DFFFFFF)
+private val GlassFillActive = Color(0x3D00E5FF)
+private val GlassRimActive = Color(0x9900E5FF)
+
 internal fun Modifier.liquidGlassSurface(
     shape: Shape,
     active: Boolean = false,
-    accentColor: Color = RinoxCyan,
     darkGlass: Boolean = false
-): Modifier = composed {
-    val fillBrush = when {
-        active -> Brush.verticalGradient(
-            colors = listOf(
-                accentColor.copy(alpha = 0.34f),
-                accentColor.copy(alpha = 0.16f)
-            )
-        )
-        darkGlass -> Brush.verticalGradient(
-            colors = listOf(
-                Color(0xB8181E2B),
-                Color(0xD90E131D)
-            )
-        )
-        else -> Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.20f),
-                Color.White.copy(alpha = 0.08f)
-            )
-        )
+): Modifier {
+    val fill = when {
+        active -> GlassFillActive
+        darkGlass -> GlassFillDark
+        else -> GlassFillDefault
     }
-
-    val rimBrush = if (active) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.72f),
-                accentColor.copy(alpha = 0.55f),
-                accentColor.copy(alpha = 0.80f)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.55f),
-                Color.White.copy(alpha = 0.14f),
-                Color.White.copy(alpha = 0.34f)
-            )
-        )
+    val rim = when {
+        active -> GlassRimActive
+        darkGlass -> GlassRimDark
+        else -> GlassRimDefault
     }
-
-    this
+    return this
         .clip(shape)
-        .background(fillBrush)
-        .border(width = 1.dp, brush = rimBrush, shape = shape)
+        .background(fill)
+        .border(width = 1.dp, color = rim, shape = shape)
 }
 @Composable
 internal fun SelectableOptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
