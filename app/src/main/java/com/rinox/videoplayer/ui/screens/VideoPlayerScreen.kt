@@ -119,7 +119,6 @@ private enum class PlayerRightSheet {
 private enum class ActiveEdgeHud {
     NONE, VOLUME, BRIGHTNESS
 }
-
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedVideoSurfaceLayer(
@@ -147,6 +146,8 @@ private fun IsolatedVideoSurfaceLayer(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
+                setZOrderOnTop(false)
+                setZOrderMediaOverlay(false)
             }
             onSurfaceReady(surfaceView)
             aspectFrame.addView(surfaceView)
@@ -167,13 +168,15 @@ private fun IsolatedVideoSurfaceLayer(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                scaleX = zoomScaleState.value
-                scaleY = zoomScaleState.value
+                val s = zoomScaleState.value
+                scaleX = s
+                scaleY = s
                 translationX = panXState.value
                 translationY = panYState.value
             }
     )
 }
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedSubtitleLayer(
@@ -214,7 +217,8 @@ private fun IsolatedSubtitleLayer(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                visibility = View.VISIBLE
+                setViewType(SubtitleView.VIEW_TYPE_CANVAS)
+                visibility = View.GONE
                 setApplyEmbeddedStyles(subEmbeddedStylesEnabled)
                 setApplyEmbeddedFontSizes(subEmbeddedStylesEnabled)
                 setBottomPaddingFraction(effectiveSubPadding)
@@ -250,9 +254,12 @@ private fun IsolatedSubtitleLayer(
                 boundPlayer.addListener(object : Player.Listener {
                     override fun onCues(cueGroup: CueGroup) {
                         subtitleView.setCues(cueGroup.cues)
+                        subtitleView.visibility = if (cueGroup.cues.isEmpty()) View.GONE else View.VISIBLE
                     }
                 })
-                subtitleView.setCues(boundPlayer.currentCues.cues)
+                val initialCues = boundPlayer.currentCues.cues
+                subtitleView.setCues(initialCues)
+                subtitleView.visibility = if (initialCues.isEmpty()) View.GONE else View.VISIBLE
                 subtitleView.setTag(Int.MAX_VALUE, boundPlayer)
             }
         },
@@ -264,6 +271,7 @@ private fun IsolatedSubtitleLayer(
             }
     )
 }
+
 @Composable
 private fun BoxScope.IsolatedEdgeHudLayer(
     activeEdgeHudState: State<ActiveEdgeHud>,
