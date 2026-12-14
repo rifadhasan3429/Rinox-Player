@@ -1342,8 +1342,7 @@ fun VideoPlayerScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    LazyRow(
-                                            if (!quickRowExpanded) {
+                  if (!quickRowExpanded) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
