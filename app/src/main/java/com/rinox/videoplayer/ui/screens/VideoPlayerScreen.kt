@@ -14,16 +14,16 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Rational
 import android.util.TypedValue
-import android.os.Handler
-import android.os.Looper
 import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
-import android.view.ViewGroup
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -62,7 +62,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -119,6 +118,7 @@ private enum class PlayerRightSheet {
 private enum class ActiveEdgeHud {
     NONE, VOLUME, BRIGHTNESS
 }
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedVideoSurfaceLayer(
@@ -176,7 +176,6 @@ private fun IsolatedVideoSurfaceLayer(
             }
     )
 }
-
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedSubtitleLayer(
@@ -271,7 +270,6 @@ private fun IsolatedSubtitleLayer(
             }
     )
 }
-
 @Composable
 private fun BoxScope.IsolatedEdgeHudLayer(
     activeEdgeHudState: State<ActiveEdgeHud>,
@@ -349,7 +347,7 @@ fun VideoPlayerScreen(
     var quickRowExpanded by remember { mutableStateOf(false) }
     var activeRightSheet by remember { mutableStateOf(PlayerRightSheet.NONE) }
     var showInAppSubBrowser by remember { mutableStateOf(false) }
-    var showOnlineSubDialog by remember { mutableStateOf(false) }
+        var showOnlineSubDialog by remember { mutableStateOf(false) }
     var onlineSubResults by remember { mutableStateOf<List<OnlineSubtitleItem>?>(null) }
     var showAiTranslateDialog by remember { mutableStateOf(false) }
     var isTranslatingSub by remember { mutableStateOf(false) }
@@ -527,7 +525,7 @@ fun VideoPlayerScreen(
         }
     }
 
-        fun captureScreenshot() {
+    fun captureScreenshot() {
         val sv = surfaceViewRef
         if (sv == null || sv.width <= 0 || sv.height <= 0 || !sv.holder.surface.isValid) {
             Toast.makeText(context, "Unable to capture frame", Toast.LENGTH_SHORT).show()
@@ -556,7 +554,7 @@ fun VideoPlayerScreen(
         } catch (_: Exception) {
             Toast.makeText(context, "Screenshot failed", Toast.LENGTH_SHORT).show()
         }
-        }
+    }
 
     LaunchedEffect(Unit) {
         val savedPct = settingsManager.getSavedPlayerBrightness()
@@ -857,9 +855,9 @@ fun VideoPlayerScreen(
             panXState = panXState,
             panYState = panYState,
             onSurfaceReady = { sv -> surfaceViewRef = sv }
-            )
-        
-            IsolatedSubtitleLayer(
+        )
+
+        IsolatedSubtitleLayer(
             boundPlayer = activePlayer,
             dynamicSubSizeSp = dynamicSubSizeSp,
             subTextColorIndex = subTextColorIndex,
@@ -1009,7 +1007,7 @@ fun VideoPlayerScreen(
                             }
                         )
                                         }
-                                                            .pointerInput(settings.enableEdgeSwipes) {
+                                                 .pointerInput(settings.enableEdgeSwipes) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val startX = down.position.x
@@ -1493,7 +1491,6 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
-
                                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1538,7 +1535,7 @@ fun VideoPlayerScreen(
                         }
                     }
 
-                        IsolatedPlayerSeekBar(
+                    IsolatedPlayerSeekBar(
                         currentPosState = currentPosState,
                         durationState = durationState,
                         seekBarFlat = seekBarFlat,
@@ -1549,8 +1546,7 @@ fun VideoPlayerScreen(
                         },
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
-                                            
-                       Row(
+                                        Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1637,26 +1633,21 @@ fun VideoPlayerScreen(
                     }
                 }
             }
-        }
-
+                }
                         AnimatedVisibility(
             visible = activeRightSheet != PlayerRightSheet.NONE && !isInPipMode,
             enter = slideInHorizontally { it } + fadeIn(),
             exit = slideOutHorizontally { it } + fadeOut(),
             modifier = Modifier.align(Alignment.CenterEnd)
         ) {
-            val drawerGradient = Brush.horizontalGradient(
-                colors = listOf(
-                    Color(0xD9090D14),
-                    Color(0xF20D121B)
-                )
-            )
             Column(
                 modifier = Modifier
                     .width(295.dp)
                     .fillMaxHeight()
-                    .background(drawerGradient)
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(topStart = 18.dp, bottomStart = 18.dp))
+                    .liquidGlassSurface(
+                        shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp),
+                        darkGlass = true
+                    )
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp)
                     .verticalScroll(rememberScrollState()),
@@ -1722,7 +1713,6 @@ fun VideoPlayerScreen(
                                 } catch (_: Exception) {}
                             }
                         }
-
                                                 HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
                         Text("Audio & Subtitles", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -1799,9 +1789,7 @@ fun VideoPlayerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color.White.copy(alpha = 0.07f))
-                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                                .liquidGlassSurface(shape = RoundedCornerShape(12.dp), darkGlass = true)
                                 .padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1829,7 +1817,6 @@ fun VideoPlayerScreen(
                             ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
                         }
                     }
-
                                         PlayerRightSheet.SPEED -> {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { spd ->
                             SelectableOptionRow(
@@ -1924,7 +1911,6 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SUB_STYLE
                         }
                     }
-
                                         PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(
@@ -2007,7 +1993,6 @@ fun VideoPlayerScreen(
             }
         }
     }
-
         if (showOnlineSubDialog) {
         var searchText by remember(currentVideo.displayName) {
             mutableStateOf(OnlineSubtitleEngine.extractCleanSearchQuery(currentVideo.displayName))
@@ -2030,9 +2015,7 @@ fun VideoPlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth(0.90f)
                     .heightIn(max = 430.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xF5111622))
-                    .border(1.dp, RinoxBlue.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    .liquidGlassSurface(shape = RoundedCornerShape(22.dp), darkGlass = true)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2137,9 +2120,7 @@ fun VideoPlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (isSel) RinoxBlue.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
-                                    .border(1.dp, if (isSel) RinoxCyan else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                    .liquidGlassSurface(shape = RoundedCornerShape(12.dp), active = isSel, darkGlass = !isSel)
                                     .clickable { selectedOnlineItem = subItem }
                                     .padding(horizontal = 10.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -2239,9 +2220,7 @@ fun VideoPlayerScreen(
                                 aiPillOffsetY += dragAmount.y
                             }
                         }
-                        .clip(CircleShape)
-                        .background(Color(0xE6111622))
-                        .border(1.dp, RinoxCyan, CircleShape)
+                        .liquidGlassSurface(shape = CircleShape, active = true)
                         .clickable { isAiPillMinimized = false }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -2275,9 +2254,7 @@ fun VideoPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth(0.88f)
                         .heightIn(max = 420.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0xF5111622))
-                        .border(1.dp, RinoxCyan.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                        .liquidGlassSurface(shape = RoundedCornerShape(22.dp), darkGlass = true)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -2341,9 +2318,7 @@ fun VideoPlayerScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (selected) RinoxBlue.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
-                                        .border(1.dp, if (selected) RinoxCyan else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                                        .liquidGlassSurface(shape = RoundedCornerShape(12.dp), active = selected, darkGlass = !selected)
                                         .clickable { if (!isTranslatingSub) targetLang = code }
                                         .padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -2460,9 +2435,7 @@ fun VideoPlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
                     .heightIn(max = 390.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xF5111622))
-                    .border(1.dp, RinoxBlue.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                    .liquidGlassSurface(shape = RoundedCornerShape(22.dp), darkGlass = true)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -2470,8 +2443,7 @@ fun VideoPlayerScreen(
                     Box(
                         modifier = Modifier
                             .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(RinoxBlue.copy(alpha = 0.2f)),
+                            .liquidGlassSurface(shape = RoundedCornerShape(10.dp), active = true),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(18.dp))
@@ -2501,9 +2473,7 @@ fun VideoPlayerScreen(
                         val active = currentDir.absolutePath == targetDir.absolutePath
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) RinoxBlue.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.07f))
-                                .border(1.dp, if (active) RinoxCyan.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.12f), CircleShape)
+                                .liquidGlassSurface(shape = CircleShape, active = active)
                                 .clickable { if (targetDir.exists()) currentDir = targetDir }
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
@@ -2523,9 +2493,7 @@ fun VideoPlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(RinoxBlue.copy(alpha = 0.14f))
-                                    .border(1.dp, RinoxBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                    .liquidGlassSurface(shape = RoundedCornerShape(10.dp), active = true)
                                     .clickable { currentDir = parentDir }
                                     .padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -2551,9 +2519,7 @@ fun VideoPlayerScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
+                                    .liquidGlassSurface(shape = RoundedCornerShape(10.dp), darkGlass = true)
                                     .clickable {
                                         if (isDir) {
                                             currentDir = entry
