@@ -1530,12 +1530,6 @@ fun VideoPlayerScreen(
                         }
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .liquidGlassSurface(shape = CircleShape, darkGlass = true)
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
                         IsolatedPlayerSeekBar(
                         currentPosState = currentPosState,
                         durationState = durationState,
