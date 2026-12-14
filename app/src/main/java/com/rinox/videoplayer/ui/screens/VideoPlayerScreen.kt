@@ -1450,55 +1450,6 @@ fun VideoPlayerScreen(
                             Icon(Icons.Rounded.LockOpen, contentDescription = "Lock", tint = Color.White, modifier = Modifier.size(21.dp))
                         }
 
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = { if (currentIndex > 0) currentIndex -= 1 },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Prev", tint = Color.White, modifier = Modifier.size(28.dp))
-                            }
-                            IconButton(
-                                onClick = { activePlayer?.let { if (it.isPlaying) it.pause() else it.play() } },
-                                modifier = Modifier.size(46.dp)
-                            ) {
-                                Icon(
-                                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    contentDescription = "PlayPause",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(34.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { if (currentIndex + 1 < playlist.size) currentIndex += 1 },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(28.dp))
-                            }
-                        }
-
-                        IconButton(
-                            onClick = {
-                                zoomScaleState.floatValue = 1f
-                                panXState.floatValue = 0f
-                                panYState.floatValue = 0f
-                                aspectIndex = (aspectIndex + 1) % aspectModes.size
-                                Toast.makeText(context, aspectModes[aspectIndex].second, Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect Ratio", tint = Color.White, modifier = Modifier.size(21.dp))
-                        }
-                                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                IconButton(
-                                    onClick = {
-                                        try {
-                                            val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
-                                            activity?.enterPictureInPictureMode(params)
-                                        } catch (_: Exception) {}
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
