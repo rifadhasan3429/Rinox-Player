@@ -346,9 +346,10 @@ fun VideoPlayerScreen(
     val currentPosState = remember { mutableLongStateOf(0L) }
     val durationState = remember { mutableLongStateOf(currentVideo.durationMs.coerceAtLeast(1L)) }
     var controlsVisible by remember { mutableStateOf(true) }
+    var quickRowExpanded by remember { mutableStateOf(false) }
     var activeRightSheet by remember { mutableStateOf(PlayerRightSheet.NONE) }
     var showInAppSubBrowser by remember { mutableStateOf(false) }
-        var showOnlineSubDialog by remember { mutableStateOf(false) }
+    var showOnlineSubDialog by remember { mutableStateOf(false) }
     var onlineSubResults by remember { mutableStateOf<List<OnlineSubtitleItem>?>(null) }
     var showAiTranslateDialog by remember { mutableStateOf(false) }
     var isTranslatingSub by remember { mutableStateOf(false) }
@@ -678,16 +679,30 @@ fun VideoPlayerScreen(
         }
     }
         LaunchedEffect(currentVideo.path) {
+        OnlineSubtitleEngine.cleanupOrphanedSubtitles(context)
         zoomScaleState.floatValue = playerStatePrefs.getFloat("zoom_$videoKey", 1f).coerceIn(0.5f, 4.0f)
         panXState.floatValue = playerStatePrefs.getFloat("panx_$videoKey", 0f)
         panYState.floatValue = playerStatePrefs.getFloat("pany_$videoKey", 0f)
         subOffsetX = playerStatePrefs.getFloat("sub_ox_$videoKey", 0f)
         subOffsetY = playerStatePrefs.getFloat("sub_oy_$videoKey", 0f)
+        subSyncOffsetMs = playerStatePrefs.getLong("sub_sync_$videoKey", 0L)
         subtitlesDisabled = playerStatePrefs.getBoolean("sub_off_$videoKey", false)
         audioDisabled = playerStatePrefs.getBoolean("aud_off_$videoKey", false)
         aspectIndex = playerStatePrefs.getInt("aspect_$videoKey", 0).coerceIn(0, 3)
-        customSubUri = null; customSubName = null
-        activeLocalSubFile = null
+
+        val savedSubPrefs = context.getSharedPreferences("rinox_saved_online_subs", Context.MODE_PRIVATE)
+        val savedSubPath = savedSubPrefs.getString("sub_path_$videoKey", null)
+        val savedFile = if (!savedSubPath.isNullOrEmpty()) File(savedSubPath) else null
+        if (savedFile != null && savedFile.exists() && savedFile.length() > 10L) {
+            activeLocalSubFile = savedFile
+            customSubUri = Uri.fromFile(savedFile)
+            customSubName = savedFile.name
+        } else {
+            customSubUri = null
+            customSubName = null
+            activeLocalSubFile = null
+        }
+
         playbackErrorMessage = null
         abPointAMs = -1L; abPointBMs = -1L
         engine.resetIoRecoveryCount()
@@ -701,8 +716,8 @@ fun VideoPlayerScreen(
         } else {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
-    }
-
+            }
+            
     LaunchedEffect(isLocked, lockIconVisible) {
         if (isLocked && lockIconVisible) {
             delay(2000L)
@@ -1328,151 +1343,200 @@ fun VideoPlayerScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     LazyRow(
-                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        item {
-                            MxLabeledCircleItem(
+                                            if (!quickRowExpanded) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MxRoundCircleButton(
                                 icon = Icons.Rounded.DarkMode,
-                                label = "Dark Mode",
                                 active = playerDarkMode,
                                 onClick = { playerDarkMode = !playerDarkMode }
                             )
-                        }
-                        item {
-                            MxLabeledCircleItem(
-                                icon = Icons.Rounded.NightlightRound,
-                                label = "Night Mode",
-                                active = nightModeEnabled,
-                                onClick = { nightModeEnabled = !nightModeEnabled }
-                            )
-                        }
-                        item {
-                            MxLabeledCircleItem(
+                            MxRoundCircleButton(
                                 icon = Icons.Rounded.Tune,
-                                label = "Equalizer",
                                 active = selectedEqPreset >= 0,
                                 onClick = { activeRightSheet = PlayerRightSheet.EQUALIZER }
                             )
-                        }
-                        item {
-                            MxLabeledCircleItem(
-                                textOverride = "${playbackSpeed.toString().removeSuffix(".0")}X",
-                                label = "Speed",
+                            MxRoundTextButton(
+                                text = "${playbackSpeed.toString().removeSuffix(".0")}X",
                                 active = playbackSpeed != 1.0f,
                                 onClick = { activeRightSheet = PlayerRightSheet.SPEED }
                             )
-                        }
-                                                item {
-                            MxLabeledCircleItem(
+                            MxRoundCircleButton(
                                 icon = Icons.Rounded.CropFree,
-                                label = "Screenshot",
                                 showBadgeDot = true,
                                 onClick = { captureScreenshot() }
                             )
-                        }
-                        item {
-                            MxLabeledCircleItem(
+                            MxRoundCircleButton(
                                 icon = Icons.Rounded.Headphones,
-                                label = "Background\nPlay",
                                 active = backgroundPlayEnabled,
                                 onClick = {
                                     backgroundPlayEnabled = !backgroundPlayEnabled
                                     Toast.makeText(context, if (backgroundPlayEnabled) "Background Play ON" else "Background Play OFF", Toast.LENGTH_SHORT).show()
                                 }
                             )
-                        }
-                        item {
-                            MxLabeledCircleItem(
-                                icon = Icons.Rounded.ScreenRotation,
-                                label = "Screen\nRotation",
-                                onClick = {
-                                    activity?.requestedOrientation =
-                                        if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-                                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                        else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                }
+                            MxRoundCircleButton(
+                                icon = Icons.Rounded.ChevronRight,
+                                onClick = { quickRowExpanded = true }
                             )
                         }
-                        item {
-                            MxLabeledCircleItem(
-                                icon = Icons.Rounded.TextFields,
-                                label = "Sub ${dynamicSubSizeSp.roundToInt()}sp",
-                                active = true,
-                                onClick = { activeRightSheet = PlayerRightSheet.SUB_STYLE }
-                            )
-                        }
-                        item {
-                            MxLabeledCircleItem(
-                                icon = Icons.Rounded.Shuffle,
-                                label = "Shuffle",
-                                active = shuffleEnabled,
-                                onClick = { shuffleEnabled = !shuffleEnabled }
-                            )
-                        }
-                        item {
-                            MxLabeledCircleItem(
-                                icon = Icons.Rounded.Repeat,
-                                label = when (loopMode) { 1 -> "Loop 1"; 2 -> "Loop All"; else -> "Loop" },
-                                active = loopMode > 0,
-                                onClick = {
-                                    loopMode = (loopMode + 1) % 3
-                                    val msg = when (loopMode) { 1 -> "Loop One"; 2 -> "Loop All"; else -> "Loop Off" }
-                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                        }
-                        item {
-                            MxLabeledCircleItem(
-                                icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                label = "Mute",
-                                active = isMuted,
-                                onClick = {
-                                    isMuted = !isMuted
-                                    engine.applySmoothVolume(if (isMuted) 0 else smoothVolumeState.floatValue.roundToInt())
-                                }
-                            )
-                        }
-                        item {
-                            MxLabeledCircleItem(
-                                icon = Icons.Rounded.Timer,
-                                label = if (sleepRemainingSec > 0) "${(sleepRemainingSec + 59) / 60}m" else "Sleep Timer",
-                                active = sleepRemainingSec > 0,
-                                onClick = { activeRightSheet = PlayerRightSheet.SLEEP }
-                            )
-                        }
-                        item {
-                            MxLabeledCircleItem(
-                                icon = Icons.Rounded.SyncAlt,
-                                label = when {
-                                    abPointAMs < 0L -> "A - B\nRepeat"
-                                    abPointBMs < 0L -> "Set B"
-                                    else -> "A-B ON"
-                                },
-                                active = abPointAMs >= 0L,
-                                onClick = {
-                                    when {
-                                        abPointAMs < 0L -> {
-                                            abPointAMs = currentPosState.longValue
-                                            Toast.makeText(context, "Point A set", Toast.LENGTH_SHORT).show()
-                                        }
-                                        abPointBMs < 0L -> {
-                                            if (currentPosState.longValue > abPointAMs + 1000L) {
-                                                abPointBMs = currentPosState.longValue
-                                                Toast.makeText(context, "A-B Repeat Active", Toast.LENGTH_SHORT).show()
+                    } else {
+                                                                        LazyRow(
+                            modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.ChevronLeft,
+                                    label = "Collapse",
+                                    onClick = { quickRowExpanded = false }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.DarkMode,
+                                    label = "Dark Mode",
+                                    active = playerDarkMode,
+                                    onClick = { playerDarkMode = !playerDarkMode }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.NightlightRound,
+                                    label = "Night Mode",
+                                    active = nightModeEnabled,
+                                    onClick = { nightModeEnabled = !nightModeEnabled }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.Tune,
+                                    label = "Equalizer",
+                                    active = selectedEqPreset >= 0,
+                                    onClick = { activeRightSheet = PlayerRightSheet.EQUALIZER }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    textOverride = "${playbackSpeed.toString().removeSuffix(".0")}X",
+                                    label = "Speed",
+                                    active = playbackSpeed != 1.0f,
+                                    onClick = { activeRightSheet = PlayerRightSheet.SPEED }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.CropFree,
+                                    label = "Screenshot",
+                                    showBadgeDot = true,
+                                    onClick = { captureScreenshot() }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.Headphones,
+                                    label = "Background\nPlay",
+                                    active = backgroundPlayEnabled,
+                                    onClick = {
+                                        backgroundPlayEnabled = !backgroundPlayEnabled
+                                        Toast.makeText(context, if (backgroundPlayEnabled) "Background Play ON" else "Background Play OFF", Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                                                        item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.ScreenRotation,
+                                    label = "Screen\nRotation",
+                                    onClick = {
+                                        activity?.requestedOrientation =
+                                            if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+                                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                                            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                    }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.TextFields,
+                                    label = "Sub ${dynamicSubSizeSp.roundToInt()}sp",
+                                    active = true,
+                                    onClick = { activeRightSheet = PlayerRightSheet.SUB_STYLE }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.Shuffle,
+                                    label = "Shuffle",
+                                    active = shuffleEnabled,
+                                    onClick = { shuffleEnabled = !shuffleEnabled }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.Repeat,
+                                    label = when (loopMode) { 1 -> "Loop 1"; 2 -> "Loop All"; else -> "Loop" },
+                                    active = loopMode > 0,
+                                    onClick = {
+                                        loopMode = (loopMode + 1) % 3
+                                        val msg = when (loopMode) { 1 -> "Loop One"; 2 -> "Loop All"; else -> "Loop Off" }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    label = "Mute",
+                                    active = isMuted,
+                                    onClick = {
+                                        isMuted = !isMuted
+                                        engine.applySmoothVolume(if (isMuted) 0 else smoothVolumeState.floatValue.roundToInt())
+                                    }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.Timer,
+                                    label = if (sleepRemainingSec > 0) "${(sleepRemainingSec + 59) / 60}m" else "Sleep Timer",
+                                    active = sleepRemainingSec > 0,
+                                    onClick = { activeRightSheet = PlayerRightSheet.SLEEP }
+                                )
+                            }
+                            item {
+                                MxLabeledCircleItem(
+                                    icon = Icons.Rounded.SyncAlt,
+                                    label = when {
+                                        abPointAMs < 0L -> "A - B\nRepeat"
+                                        abPointBMs < 0L -> "Set B"
+                                        else -> "A-B ON"
+                                    },
+                                    active = abPointAMs >= 0L,
+                                    onClick = {
+                                        when {
+                                            abPointAMs < 0L -> {
+                                                abPointAMs = currentPosState.longValue
+                                                Toast.makeText(context, "Point A set", Toast.LENGTH_SHORT).show()
+                                            }
+                                            abPointBMs < 0L -> {
+                                                if (currentPosState.longValue > abPointAMs + 1000L) {
+                                                    abPointBMs = currentPosState.longValue
+                                                    Toast.makeText(context, "A-B Repeat Active", Toast.LENGTH_SHORT).show()
+                                                }
+                                            }
+                                            else -> {
+                                                abPointAMs = -1L; abPointBMs = -1L
+                                                Toast.makeText(context, "A-B Repeat Cleared", Toast.LENGTH_SHORT).show()
                                             }
                                         }
-                                        else -> {
-                                            abPointAMs = -1L; abPointBMs = -1L
-                                            Toast.makeText(context, "A-B Repeat Cleared", Toast.LENGTH_SHORT).show()
-                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
-                }
+                       
                                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1896,9 +1960,41 @@ fun VideoPlayerScreen(
                         PanelActionRow(Icons.Rounded.TextFields, "Size, Style & Position") {
                             activeRightSheet = PlayerRightSheet.SUB_STYLE
                         }
+                                                Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlassSurface(shape = RoundedCornerShape(12.dp), darkGlass = true)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Sync", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            IconButton(
+                                onClick = {
+                                    subSyncOffsetMs -= 100L
+                                    playerStatePrefs.edit().putLong("sub_sync_$videoKey", subSyncOffsetMs).apply()
+                                    activePlayer?.let { it.seekTo((it.currentPosition - 100L).coerceAtLeast(0L)) }
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.Rounded.Remove, contentDescription = "Minus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
+                            Text(
+                                text = String.format(Locale.US, "%.2fs", subSyncOffsetMs / 1000.0),
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+                            IconButton(
+                                onClick = {
+                                    subSyncOffsetMs += 100L
+                                    playerStatePrefs.edit().putLong("sub_sync_$videoKey", subSyncOffsetMs).apply()
+                                    activePlayer?.let { it.seekTo((it.currentPosition + 100L).coerceAtMost(durationState.longValue)) }
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
+                                                }
                     }
 
-                                        PlayerRightSheet.SUB_STYLE -> {
+                         PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1983,8 +2079,8 @@ fun VideoPlayerScreen(
 
         if (showOnlineSubDialog) {
         var searchText by remember(currentVideo.displayName) {
-            mutableStateOf(OnlineSubtitleEngine.extractCleanSearchQuery(currentVideo.displayName))
-        }
+        mutableStateOf(OnlineSubtitleEngine.extractCleanSearchQuery(currentVideo.displayName))
+   }
         var selectedLangCode by remember { mutableStateOf("all") }
         var isSearchingOnline by remember { mutableStateOf(false) }
         var selectedOnlineItem by remember { mutableStateOf<OnlineSubtitleItem?>(null) }
@@ -2011,7 +2107,7 @@ fun VideoPlayerScreen(
                     Icon(Icons.Rounded.Language, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (onlineSubResults == null) "Get subtitles online" else "Subtitles (${onlineSubResults!!.size})",
+                        text = if (onlineSubResults == null) "Get subtitles online" else "Online Subtitles",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
@@ -2165,24 +2261,31 @@ fun VideoPlayerScreen(
                             onClick = {
                                 val target = selectedOnlineItem ?: return@Button
                                 isDownloadingSub = true
-                                scope.launch {
-                                    val savedFile = OnlineSubtitleEngine.downloadSubtitleToCache(context, target)
+                                 scope.launch {
+                                    val savedFile = OnlineSubtitleEngine.downloadSubtitleToCache(context, target, currentVideo.path)
                                     isDownloadingSub = false
                                     if (savedFile != null) {
                                         activeLocalSubFile = savedFile
                                         customSubUri = Uri.fromFile(savedFile)
                                         customSubName = savedFile.name
                                         subtitlesDisabled = false
+                                        subSyncOffsetMs = 0L
+                                        playerStatePrefs.edit()
+                                            .putBoolean("sub_off_$videoKey", false)
+                                            .putLong("sub_sync_$videoKey", 0L)
+                                            .apply()
                                         showOnlineSubDialog = false
                                         onlineSubResults = null
                                         val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
                                         engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
-                                        Toast.makeText(context, "Loaded: ${savedFile.name}", Toast.LENGTH_SHORT).show()
+                                        activePlayer?.seekTo(resumeAt)
+                                        Toast.makeText(context, "Loaded & Synced: ${savedFile.name}", Toast.LENGTH_SHORT).show()
                                     } else {
                                         Toast.makeText(context, "Download failed. Try another subtitle.", Toast.LENGTH_SHORT).show()
                                     }
-                                }
-                            },
+                               }
+                          },
+                            
                             colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
                         ) {
                             Text(
