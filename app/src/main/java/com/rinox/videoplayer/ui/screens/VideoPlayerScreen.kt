@@ -1066,35 +1066,18 @@ fun VideoPlayerScreen(
             }
         }
         
-                AnimatedVisibility(
+             AnimatedVisibility(
             visible = isLocked && lockIconVisible && !isInPipMode,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(14.dp)
         ) {
-            IconButton(
-                onClick = { isLocked = false; controlsVisible = true },
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
-            ) {
-                Icon(Icons.Rounded.Lock, contentDescription = "Unlock", tint = Color.White, modifier = Modifier.size(18.dp))
-            }
-        }
-
-                AnimatedVisibility(
-            visible = isLocked && lockIconVisible && !isInPipMode,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(14.dp)
-        ) {
-            IconButton(
-                onClick = { isLocked = false; controlsVisible = true },
+            Box(
                 modifier = Modifier
                     .size(40.dp)
                     .liquidGlassSurface(shape = CircleShape, darkGlass = true)
+                    .clickable { isLocked = false; controlsVisible = true },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Rounded.Lock, contentDescription = "Unlock", tint = Color.White, modifier = Modifier.size(18.dp))
             }
@@ -1118,15 +1101,16 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        IconButton(
-                            onClick = { exitPlayerCleanly() },
+                        Box(
                             modifier = Modifier
                                 .size(38.dp)
                                 .liquidGlassSurface(shape = CircleShape)
+                                .clickable { exitPlayerCleanly() },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
                         }
-
+                        
                         Text(
                             text = currentVideo.displayName,
                             color = Color.White,
@@ -1515,10 +1499,85 @@ fun VideoPlayerScreen(
                                             val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
                                             activity?.enterPictureInPictureMode(params)
                                         } catch (_: Exception) {}
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .liquidGlassSurface(shape = CircleShape)
+                                .clickable { isLocked = true; lockIconVisible = true; controlsVisible = false; quickRowExpanded = false },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.LockOpen, contentDescription = "Lock", tint = Color.White, modifier = Modifier.size(19.dp))
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .liquidGlassSurface(shape = CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { if (currentIndex > 0) currentIndex -= 1 },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Rounded.SkipPrevious, contentDescription = "Prev", tint = Color.White, modifier = Modifier.size(26.dp))
+                            }
+                            IconButton(
+                                onClick = { activePlayer?.let { if (it.isPlaying) it.pause() else it.play() } },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = "PlayPause",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(32.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { if (currentIndex + 1 < playlist.size) currentIndex += 1 },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(26.dp))
+                            }
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .liquidGlassSurface(shape = CircleShape)
+                                    .clickable {
+                                        zoomScaleState.floatValue = 1f
+                                        panXState.floatValue = 0f
+                                        panYState.floatValue = 0f
+                                        aspectIndex = (aspectIndex + 1) % aspectModes.size
+                                        Toast.makeText(context, aspectModes[aspectIndex].second, Toast.LENGTH_SHORT).show()
                                     },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect Ratio", tint = Color.White, modifier = Modifier.size(19.dp))
+                            }
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                Box(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .liquidGlassSurface(shape = CircleShape)
+                                        .clickable {
+                                            try {
+                                                val params = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+                                                activity?.enterPictureInPictureMode(params)
+                                            } catch (_: Exception) {}
+                                        },
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP", tint = Color.White, modifier = Modifier.size(19.dp))
                                 }
@@ -1527,7 +1586,8 @@ fun VideoPlayerScreen(
                     }
                 }
             }
-    
+                                    }
+                                    
                 AnimatedVisibility(
             visible = activeRightSheet != PlayerRightSheet.NONE && !isInPipMode,
             enter = slideInHorizontally { it } + fadeIn(),
