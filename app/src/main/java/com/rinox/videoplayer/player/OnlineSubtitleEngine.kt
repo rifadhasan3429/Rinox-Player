@@ -447,5 +447,5 @@ object OnlineSubtitleEngine {
         }
     }
 
-    private fun Float.roundToInt(): Int = kotlin.math.roundToInt(this)
+        private fun Float.roundToInt(): Int = java.lang.Math.round(this)
 }
