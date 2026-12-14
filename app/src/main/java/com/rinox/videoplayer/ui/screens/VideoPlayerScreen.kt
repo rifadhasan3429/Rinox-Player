@@ -848,8 +848,7 @@ fun VideoPlayerScreen(
             zoomScaleState = zoomScaleState,
             panXState = panXState,
             panYState = panYState,
-            onTextureReady = { tv -> textureViewRef = tv }
-        )
+            onSurfaceReady = { sv -> surfaceViewRef = sv }
 
         IsolatedSubtitleLayer(
             boundPlayer = activePlayer,
