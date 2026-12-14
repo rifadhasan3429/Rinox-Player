@@ -225,11 +225,9 @@ internal fun VerticalEdgeSliderHud(
     val fraction = (valuePercent / maxPercent).coerceIn(0f, 1f)
     Column(
         modifier = modifier
-            .width(50.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xCC0D121B))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-            .padding(vertical = 10.dp, horizontal = 8.dp),
+            .width(52.dp)
+            .liquidGlassSurface(shape = RoundedCornerShape(18.dp), darkGlass = true)
+            .padding(vertical = 11.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
