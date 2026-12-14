@@ -223,21 +223,26 @@ internal fun VerticalEdgeSliderHud(
     modifier: Modifier = Modifier
 ) {
     val fraction = (valuePercent / maxPercent).coerceIn(0f, 1f)
+    val effectiveAccent = if (maxPercent > 100f && valuePercent > 100.5f) {
+        Color(0xFFFF3B30)
+    } else {
+        accentColor
+    }
     Column(
         modifier = modifier
             .width(52.dp)
-            .liquidGlassSurface(shape = RoundedCornerShape(18.dp), darkGlass = true)
+            .liquidGlassSurface(shape = RoundedCornerShape(18.dp), darkGlass = false)
             .padding(vertical = 11.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = effectiveAccent, modifier = Modifier.size(20.dp))
         Box(
             modifier = Modifier
                 .width(6.dp)
                 .height(104.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.22f)),
+                .background(Color.White.copy(alpha = 0.25f)),
             contentAlignment = Alignment.BottomCenter
         ) {
             Box(
@@ -245,12 +250,12 @@ internal fun VerticalEdgeSliderHud(
                     .fillMaxWidth()
                     .fillMaxHeight(fraction)
                     .clip(CircleShape)
-                    .background(accentColor)
+                    .background(effectiveAccent)
             )
         }
         Text(
             text = "${valuePercent.roundToInt()}%",
-            color = Color.White,
+            color = if (maxPercent > 100f && valuePercent > 100.5f) Color(0xFFFF6B6B) else Color.White,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold
         )
