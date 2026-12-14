@@ -332,9 +332,11 @@ fun VideoPlayerScreen(
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val playerStatePrefs = remember { context.getSharedPreferences("rinox_player_persist_v1", Context.MODE_PRIVATE) }
 
     var currentIndex by remember { mutableIntStateOf(initialIndex.coerceIn(0, (playlist.size - 1).coerceAtLeast(0))) }
     val currentVideo = playlist.getOrNull(currentIndex) ?: return
+    val videoKey = remember(currentVideo.path) { currentVideo.path.hashCode().toString() }
 
     val engine = remember { RinoxPlayerEngine(context) }
     var activePlayer by remember { mutableStateOf<ExoPlayer?>(null) }
@@ -344,7 +346,6 @@ fun VideoPlayerScreen(
     val currentPosState = remember { mutableLongStateOf(0L) }
     val durationState = remember { mutableLongStateOf(currentVideo.durationMs.coerceAtLeast(1L)) }
     var controlsVisible by remember { mutableStateOf(true) }
-    var quickRowExpanded by remember { mutableStateOf(false) }
     var activeRightSheet by remember { mutableStateOf(PlayerRightSheet.NONE) }
     var showInAppSubBrowser by remember { mutableStateOf(false) }
         var showOnlineSubDialog by remember { mutableStateOf(false) }
@@ -359,13 +360,14 @@ fun VideoPlayerScreen(
 
     var isLocked by remember { mutableStateOf(false) }
     var lockIconVisible by remember { mutableStateOf(false) }
-    var backgroundPlayEnabled by remember { mutableStateOf(false) }
-    var nightModeEnabled by remember { mutableStateOf(false) }
-    var shuffleEnabled by remember { mutableStateOf(false) }
-    var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var backgroundPlayEnabled by remember { mutableStateOf(playerStatePrefs.getBoolean("bg_play", false)) }
+    var nightModeEnabled by remember { mutableStateOf(playerStatePrefs.getBoolean("night_mode", false)) }
+    var playerDarkMode by remember { mutableStateOf(playerStatePrefs.getBoolean("player_dark_mode", false)) }
+    var shuffleEnabled by remember { mutableStateOf(playerStatePrefs.getBoolean("shuffle", false)) }
+    var playbackSpeed by remember { mutableFloatStateOf(playerStatePrefs.getFloat("speed", 1.0f).coerceIn(0.25f, 4.0f)) }
     var is2xHolding by remember { mutableStateOf(false) }
     var isMuted by remember { mutableStateOf(false) }
-    var loopMode by remember { mutableIntStateOf(0) }
+    var loopMode by remember { mutableIntStateOf(playerStatePrefs.getInt("loop_mode", 0)) }
     var sleepTimerMinutes by remember { mutableIntStateOf(0) }
     var sleepRemainingSec by remember { mutableIntStateOf(0) }
 
@@ -375,25 +377,25 @@ fun VideoPlayerScreen(
     var resumeBannerPosMs by remember { mutableLongStateOf(0L) }
     var showResumeBanner by remember { mutableStateOf(false) }
 
-    var seekBarFlat by remember { mutableStateOf(false) }
-    var showRemainingTime by remember { mutableStateOf(true) }
+    var seekBarFlat by remember { mutableStateOf(playerStatePrefs.getBoolean("seek_flat", false)) }
+    var showRemainingTime by remember { mutableStateOf(playerStatePrefs.getBoolean("show_rem", true)) }
 
     var playbackErrorMessage by remember { mutableStateOf<String?>(null) }
     var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
     var customSubUri by remember { mutableStateOf<Uri?>(null) }
     var customSubName by remember { mutableStateOf<String?>(null) }
-    var dynamicSubSizeSp by remember { mutableFloatStateOf(settings.subFontSize.toFloat().coerceIn(10f, 54f)) }
-    var subTextColorIndex by remember { mutableIntStateOf(0) }
-    var subBgOpacity by remember { mutableFloatStateOf(0.45f) }
-    var subEdgeStyle by remember { mutableIntStateOf(1) }
-    var subBottomPaddingFraction by remember { mutableFloatStateOf(0.08f) }
-    var subEmbeddedStylesEnabled by remember { mutableStateOf(false) }
+    var dynamicSubSizeSp by remember { mutableFloatStateOf(playerStatePrefs.getFloat("sub_size", settings.subFontSize.toFloat()).coerceIn(10f, 54f)) }
+    var subTextColorIndex by remember { mutableIntStateOf(playerStatePrefs.getInt("sub_color", 0)) }
+    var subBgOpacity by remember { mutableFloatStateOf(playerStatePrefs.getFloat("sub_bg", 0.45f)) }
+    var subEdgeStyle by remember { mutableIntStateOf(playerStatePrefs.getInt("sub_edge", 1)) }
+    var subBottomPaddingFraction by remember { mutableFloatStateOf(playerStatePrefs.getFloat("sub_pad", 0.08f)) }
+    var subEmbeddedStylesEnabled by remember { mutableStateOf(playerStatePrefs.getBoolean("sub_embed", false)) }
     var subSyncOffsetMs by remember { mutableLongStateOf(0L) }
     var audioSyncOffsetMs by remember { mutableLongStateOf(0L) }
-    var subOffsetX by remember { mutableFloatStateOf(0f) }
-    var subOffsetY by remember { mutableFloatStateOf(0f) }
-    var subtitlesDisabled by remember { mutableStateOf(false) }
-    var audioDisabled by remember { mutableStateOf(false) }
+    var subOffsetX by remember { mutableFloatStateOf(playerStatePrefs.getFloat("sub_ox_$videoKey", 0f)) }
+    var subOffsetY by remember { mutableFloatStateOf(playerStatePrefs.getFloat("sub_oy_$videoKey", 0f)) }
+    var subtitlesDisabled by remember { mutableStateOf(playerStatePrefs.getBoolean("sub_off_$videoKey", false)) }
+    var audioDisabled by remember { mutableStateOf(playerStatePrefs.getBoolean("aud_off_$videoKey", false)) }
 
     val subPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -412,6 +414,7 @@ fun VideoPlayerScreen(
             customSubUri = uri
             customSubName = uri.lastPathSegment ?: "External Subtitle"
             subtitlesDisabled = false
+            playerStatePrefs.edit().putBoolean("sub_off_$videoKey", false).apply()
             val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
             engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
             Toast.makeText(context, "Subtitle Loaded: $customSubName", Toast.LENGTH_SHORT).show()
@@ -423,12 +426,46 @@ fun VideoPlayerScreen(
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Crop",
         AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH to "100%"
     )
-    var aspectIndex by remember { mutableIntStateOf(0) }
+    var aspectIndex by remember { mutableIntStateOf(playerStatePrefs.getInt("aspect_$videoKey", 0).coerceIn(0, 3)) }
 
-    val zoomScaleState = remember { mutableFloatStateOf(1f) }
-    val panXState = remember { mutableFloatStateOf(0f) }
-    val panYState = remember { mutableFloatStateOf(0f) }
+    val zoomScaleState = remember { mutableFloatStateOf(playerStatePrefs.getFloat("zoom_$videoKey", 1f).coerceIn(0.5f, 4.0f)) }
+    val panXState = remember { mutableFloatStateOf(playerStatePrefs.getFloat("panx_$videoKey", 0f)) }
+    val panYState = remember { mutableFloatStateOf(playerStatePrefs.getFloat("pany_$videoKey", 0f)) }
     var liveFps by remember { mutableIntStateOf((currentVideo.fps?.roundToInt() ?: 30).coerceAtLeast(24)) }
+
+    LaunchedEffect(
+        videoKey, aspectIndex, zoomScaleState.floatValue, panXState.floatValue, panYState.floatValue,
+        subtitlesDisabled, audioDisabled, subOffsetX, subOffsetY,
+        playbackSpeed, nightModeEnabled, playerDarkMode, backgroundPlayEnabled,
+        shuffleEnabled, loopMode, seekBarFlat, showRemainingTime,
+        dynamicSubSizeSp, subTextColorIndex, subBgOpacity, subEdgeStyle, subBottomPaddingFraction, subEmbeddedStylesEnabled
+    ) {
+        delay(300L)
+        playerStatePrefs.edit()
+            .putInt("aspect_$videoKey", aspectIndex)
+            .putFloat("zoom_$videoKey", zoomScaleState.floatValue)
+            .putFloat("panx_$videoKey", panXState.floatValue)
+            .putFloat("pany_$videoKey", panYState.floatValue)
+            .putBoolean("sub_off_$videoKey", subtitlesDisabled)
+            .putBoolean("aud_off_$videoKey", audioDisabled)
+            .putFloat("sub_ox_$videoKey", subOffsetX)
+            .putFloat("sub_oy_$videoKey", subOffsetY)
+            .putFloat("speed", playbackSpeed)
+            .putBoolean("night_mode", nightModeEnabled)
+            .putBoolean("player_dark_mode", playerDarkMode)
+            .putBoolean("bg_play", backgroundPlayEnabled)
+            .putBoolean("shuffle", shuffleEnabled)
+            .putInt("loop_mode", loopMode)
+            .putBoolean("seek_flat", seekBarFlat)
+            .putBoolean("show_rem", showRemainingTime)
+            .putFloat("sub_size", dynamicSubSizeSp)
+            .putInt("sub_color", subTextColorIndex)
+            .putFloat("sub_bg", subBgOpacity)
+            .putInt("sub_edge", subEdgeStyle)
+            .putFloat("sub_pad", subBottomPaddingFraction)
+            .putBoolean("sub_embed", subEmbeddedStylesEnabled)
+            .apply()
+    }
 
     var accumulatedSeekSec by remember { mutableIntStateOf(0) }
     var lastTapTimestamp by remember { mutableLongStateOf(0L) }
@@ -463,8 +500,7 @@ fun VideoPlayerScreen(
             zoomHudVisible = false
         }
     }
-
-    val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+        val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxSystemVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     val smoothVolumeState = remember {
         mutableFloatStateOf(((audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f) / maxSystemVol).coerceIn(0f, 100f))
@@ -487,7 +523,8 @@ fun VideoPlayerScreen(
     var selectedEqPreset by remember { mutableIntStateOf(-1) }
     var audioTracks by remember { mutableStateOf<List<TrackInfoItem>>(emptyList()) }
     var subTracks by remember { mutableStateOf<List<TrackInfoItem>>(emptyList()) }
-        fun restoreSystemWindowState() {
+
+    fun restoreSystemWindowState() {
         val window = activity?.window ?: return
         try {
             window.attributes = window.attributes.apply {
@@ -555,8 +592,7 @@ fun VideoPlayerScreen(
             Toast.makeText(context, "Screenshot failed", Toast.LENGTH_SHORT).show()
         }
     }
-
-    LaunchedEffect(Unit) {
+        LaunchedEffect(Unit) {
         val savedPct = settingsManager.getSavedPlayerBrightness()
         if (savedPct in 1f..100f) {
             activity?.window?.attributes = activity?.window?.attributes?.apply {
@@ -564,10 +600,8 @@ fun VideoPlayerScreen(
             }
         }
     }
-        LaunchedEffect(controlsVisible, isLocked, isInPipMode) {
-        if (!controlsVisible) {
-            quickRowExpanded = false
-        }
+
+    LaunchedEffect(controlsVisible, isLocked, isInPipMode) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         if (controlsVisible && !isLocked && !isInPipMode) {
@@ -644,12 +678,14 @@ fun VideoPlayerScreen(
         }
     }
         LaunchedEffect(currentVideo.path) {
-        zoomScaleState.floatValue = 1f
-        panXState.floatValue = 0f
-        panYState.floatValue = 0f
-        subOffsetX = 0f; subOffsetY = 0f
-        subtitlesDisabled = false
-        audioDisabled = false
+        zoomScaleState.floatValue = playerStatePrefs.getFloat("zoom_$videoKey", 1f).coerceIn(0.5f, 4.0f)
+        panXState.floatValue = playerStatePrefs.getFloat("panx_$videoKey", 0f)
+        panYState.floatValue = playerStatePrefs.getFloat("pany_$videoKey", 0f)
+        subOffsetX = playerStatePrefs.getFloat("sub_ox_$videoKey", 0f)
+        subOffsetY = playerStatePrefs.getFloat("sub_oy_$videoKey", 0f)
+        subtitlesDisabled = playerStatePrefs.getBoolean("sub_off_$videoKey", false)
+        audioDisabled = playerStatePrefs.getBoolean("aud_off_$videoKey", false)
+        aspectIndex = playerStatePrefs.getInt("aspect_$videoKey", 0).coerceIn(0, 3)
         customSubUri = null; customSubName = null
         activeLocalSubFile = null
         playbackErrorMessage = null
@@ -743,7 +779,7 @@ fun VideoPlayerScreen(
                     uri = currentVideo.uri,
                     videoPath = currentVideo.path,
                     startPositionMs = resumePosMs,
-                    autoLoadSubtitles = settings.autoLoadSubtitles,
+                    autoLoadSubtitles = settings.autoLoadSubtitles && !subtitlesDisabled,
                     customSubUri = customSubUri,
                     customSubName = customSubName,
                     preferDirectFileUri = false
@@ -771,6 +807,12 @@ fun VideoPlayerScreen(
             onTracksChanged = {
                 audioTracks = engine.getAudioTracks()
                 subTracks = engine.getSubtitleTracks()
+                if (subtitlesDisabled) {
+                    engine.disableTrackType(C.TRACK_TYPE_TEXT)
+                }
+                if (audioDisabled) {
+                    engine.disableTrackType(C.TRACK_TYPE_AUDIO)
+                }
                 val vf = engine.exoPlayer?.videoFormat
                 val detectedFps = vf?.frameRate?.roundToInt() ?: 0
                 if (detectedFps > 0 && detectedFps != liveFps) liveFps = detectedFps
@@ -783,7 +825,10 @@ fun VideoPlayerScreen(
             }
         )
         activePlayer = builtPlayer
-        engine.prepareMedia(currentVideo.uri, currentVideo.path, savedPos, settings.autoLoadSubtitles, customSubUri, customSubName)
+        engine.prepareMedia(currentVideo.uri, currentVideo.path, savedPos, settings.autoLoadSubtitles && !subtitlesDisabled, customSubUri, customSubName)
+        if (subtitlesDisabled) engine.disableTrackType(C.TRACK_TYPE_TEXT)
+        if (audioDisabled) engine.disableTrackType(C.TRACK_TYPE_AUDIO)
+        builtPlayer.setPlaybackSpeed(playbackSpeed)
         engine.applySmoothVolume(if (isMuted) 0 else smoothVolumeState.floatValue.roundToInt())
         if (selectedEqPreset >= 0) engine.applyEqualizerPreset(selectedEqPreset)
         settingsManager.markVideoWatched(currentVideo.path)
@@ -877,6 +922,14 @@ fun VideoPlayerScreen(
                     .background(Color(0x14FF9E40))
             )
         }
+
+        if (playerDarkMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x4D000000))
+            )
+        }
                 if (isLocked && !isInPipMode) {
             Box(
                 modifier = Modifier
@@ -955,9 +1008,7 @@ fun VideoPlayerScreen(
                                     activeEdgeHudState.value = ActiveEdgeHud.NONE
                                     lastTapTimestamp = now
                                     accumulatedSeekSec = 0
-                                    val nextVis = !controlsVisible
-                                    controlsVisible = nextVis
-                                    if (!nextVis) quickRowExpanded = false
+                                    controlsVisible = !controlsVisible
                                 }
                             },
                             onDoubleTap = { offset ->
@@ -1007,7 +1058,7 @@ fun VideoPlayerScreen(
                             }
                         )
                                         }
-                                                 .pointerInput(settings.enableEdgeSwipes) {
+                                                            .pointerInput(settings.enableEdgeSwipes) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val startX = down.position.x
@@ -1275,37 +1326,67 @@ fun VideoPlayerScreen(
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
-                                        if (!quickRowExpanded) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            MxRoundCircleButton(
+
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth().padding(start = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        item {
+                            MxLabeledCircleItem(
+                                icon = Icons.Rounded.DarkMode,
+                                label = "Dark Mode",
+                                active = playerDarkMode,
+                                onClick = { playerDarkMode = !playerDarkMode }
+                            )
+                        }
+                        item {
+                            MxLabeledCircleItem(
+                                icon = Icons.Rounded.NightlightRound,
+                                label = "Night Mode",
+                                active = nightModeEnabled,
+                                onClick = { nightModeEnabled = !nightModeEnabled }
+                            )
+                        }
+                        item {
+                            MxLabeledCircleItem(
                                 icon = Icons.Rounded.Tune,
+                                label = "Equalizer",
                                 active = selectedEqPreset >= 0,
                                 onClick = { activeRightSheet = PlayerRightSheet.EQUALIZER }
                             )
-                            MxRoundTextButton(
-                                text = "${playbackSpeed.toString().removeSuffix(".0")}X",
+                        }
+                        item {
+                            MxLabeledCircleItem(
+                                textOverride = "${playbackSpeed.toString().removeSuffix(".0")}X",
+                                label = "Speed",
                                 active = playbackSpeed != 1.0f,
                                 onClick = { activeRightSheet = PlayerRightSheet.SPEED }
                             )
-                            MxRoundCircleButton(
+                        }
+                                                item {
+                            MxLabeledCircleItem(
                                 icon = Icons.Rounded.CropFree,
+                                label = "Screenshot",
                                 showBadgeDot = true,
                                 onClick = { captureScreenshot() }
                             )
-                            MxRoundCircleButton(
+                        }
+                        item {
+                            MxLabeledCircleItem(
                                 icon = Icons.Rounded.Headphones,
+                                label = "Background\nPlay",
                                 active = backgroundPlayEnabled,
                                 onClick = {
                                     backgroundPlayEnabled = !backgroundPlayEnabled
                                     Toast.makeText(context, if (backgroundPlayEnabled) "Background Play ON" else "Background Play OFF", Toast.LENGTH_SHORT).show()
                                 }
                             )
-                            MxRoundCircleButton(
+                        }
+                        item {
+                            MxLabeledCircleItem(
                                 icon = Icons.Rounded.ScreenRotation,
+                                label = "Screen\nRotation",
                                 onClick = {
                                     activity?.requestedOrientation =
                                         if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
@@ -1313,181 +1394,82 @@ fun VideoPlayerScreen(
                                         else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                                 }
                             )
-                            MxRoundCircleButton(
-                                icon = Icons.Rounded.ChevronRight,
-                                onClick = { quickRowExpanded = true }
+                        }
+                        item {
+                            MxLabeledCircleItem(
+                                icon = Icons.Rounded.TextFields,
+                                label = "Sub ${dynamicSubSizeSp.roundToInt()}sp",
+                                active = true,
+                                onClick = { activeRightSheet = PlayerRightSheet.SUB_STYLE }
                             )
                         }
-                    } else {
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.ChevronLeft,
-                                    label = "Collapse",
-                                    onClick = { quickRowExpanded = false }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.NightlightRound,
-                                    label = "Night Mode",
-                                    active = nightModeEnabled,
-                                    onClick = {
-                                        nightModeEnabled = !nightModeEnabled
-                                        quickRowExpanded = false
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.TextFields,
-                                    label = "Sub ${dynamicSubSizeSp.roundToInt()}sp",
-                                    active = true,
-                                    onClick = {
-                                        quickRowExpanded = false
-                                        activeRightSheet = PlayerRightSheet.SUB_STYLE
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.Shuffle,
-                                    label = "Shuffle",
-                                    active = shuffleEnabled,
-                                    onClick = {
-                                        shuffleEnabled = !shuffleEnabled
-                                        quickRowExpanded = false
-                                    }
-                                )
-                            }
-                                                        item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.Repeat,
-                                    label = when (loopMode) { 1 -> "Loop 1"; 2 -> "Loop All"; else -> "Loop" },
-                                    active = loopMode > 0,
-                                    onClick = {
-                                        loopMode = (loopMode + 1) % 3
-                                        val msg = when (loopMode) { 1 -> "Loop One"; 2 -> "Loop All"; else -> "Loop Off" }
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                        quickRowExpanded = false
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                                    label = "Mute",
-                                    active = isMuted,
-                                    onClick = {
-                                        isMuted = !isMuted
-                                        engine.applySmoothVolume(if (isMuted) 0 else smoothVolumeState.floatValue.roundToInt())
-                                        quickRowExpanded = false
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.Timer,
-                                    label = if (sleepRemainingSec > 0) "${(sleepRemainingSec + 59) / 60}m" else "Sleep Timer",
-                                    active = sleepRemainingSec > 0,
-                                    onClick = {
-                                        quickRowExpanded = false
-                                        activeRightSheet = PlayerRightSheet.SLEEP
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.SyncAlt,
-                                    label = when {
-                                        abPointAMs < 0L -> "A - B\nRepeat"
-                                        abPointBMs < 0L -> "Set B"
-                                        else -> "A-B ON"
-                                    },
-                                    active = abPointAMs >= 0L,
-                                    onClick = {
-                                        when {
-                                            abPointAMs < 0L -> {
-                                                abPointAMs = currentPosState.longValue
-                                                Toast.makeText(context, "Point A set", Toast.LENGTH_SHORT).show()
-                                            }
-                                            abPointBMs < 0L -> {
-                                                if (currentPosState.longValue > abPointAMs + 1000L) {
-                                                    abPointBMs = currentPosState.longValue
-                                                    Toast.makeText(context, "A-B Repeat Active", Toast.LENGTH_SHORT).show()
-                                                }
-                                            }
-                                            else -> {
-                                                abPointAMs = -1L; abPointBMs = -1L
-                                                Toast.makeText(context, "A-B Repeat Cleared", Toast.LENGTH_SHORT).show()
+                        item {
+                            MxLabeledCircleItem(
+                                icon = Icons.Rounded.Shuffle,
+                                label = "Shuffle",
+                                active = shuffleEnabled,
+                                onClick = { shuffleEnabled = !shuffleEnabled }
+                            )
+                        }
+                        item {
+                            MxLabeledCircleItem(
+                                icon = Icons.Rounded.Repeat,
+                                label = when (loopMode) { 1 -> "Loop 1"; 2 -> "Loop All"; else -> "Loop" },
+                                active = loopMode > 0,
+                                onClick = {
+                                    loopMode = (loopMode + 1) % 3
+                                    val msg = when (loopMode) { 1 -> "Loop One"; 2 -> "Loop All"; else -> "Loop Off" }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+                        item {
+                            MxLabeledCircleItem(
+                                icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                label = "Mute",
+                                active = isMuted,
+                                onClick = {
+                                    isMuted = !isMuted
+                                    engine.applySmoothVolume(if (isMuted) 0 else smoothVolumeState.floatValue.roundToInt())
+                                }
+                            )
+                        }
+                        item {
+                            MxLabeledCircleItem(
+                                icon = Icons.Rounded.Timer,
+                                label = if (sleepRemainingSec > 0) "${(sleepRemainingSec + 59) / 60}m" else "Sleep Timer",
+                                active = sleepRemainingSec > 0,
+                                onClick = { activeRightSheet = PlayerRightSheet.SLEEP }
+                            )
+                        }
+                        item {
+                            MxLabeledCircleItem(
+                                icon = Icons.Rounded.SyncAlt,
+                                label = when {
+                                    abPointAMs < 0L -> "A - B\nRepeat"
+                                    abPointBMs < 0L -> "Set B"
+                                    else -> "A-B ON"
+                                },
+                                active = abPointAMs >= 0L,
+                                onClick = {
+                                    when {
+                                        abPointAMs < 0L -> {
+                                            abPointAMs = currentPosState.longValue
+                                            Toast.makeText(context, "Point A set", Toast.LENGTH_SHORT).show()
+                                        }
+                                        abPointBMs < 0L -> {
+                                            if (currentPosState.longValue > abPointAMs + 1000L) {
+                                                abPointBMs = currentPosState.longValue
+                                                Toast.makeText(context, "A-B Repeat Active", Toast.LENGTH_SHORT).show()
                                             }
                                         }
-                                        quickRowExpanded = false
+                                        else -> {
+                                            abPointAMs = -1L; abPointBMs = -1L
+                                            Toast.makeText(context, "A-B Repeat Cleared", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.Tune,
-                                    label = "Equalizer",
-                                    active = selectedEqPreset >= 0,
-                                    onClick = {
-                                        quickRowExpanded = false
-                                        activeRightSheet = PlayerRightSheet.EQUALIZER
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    textOverride = "${playbackSpeed.toString().removeSuffix(".0")}X",
-                                    label = "Speed",
-                                    active = playbackSpeed != 1.0f,
-                                    onClick = {
-                                        quickRowExpanded = false
-                                        activeRightSheet = PlayerRightSheet.SPEED
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.CropFree,
-                                    label = "Screenshot",
-                                    showBadgeDot = true,
-                                    onClick = {
-                                        quickRowExpanded = false
-                                        captureScreenshot()
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.Headphones,
-                                    label = "Background\nPlay",
-                                    active = backgroundPlayEnabled,
-                                    onClick = {
-                                        backgroundPlayEnabled = !backgroundPlayEnabled
-                                        Toast.makeText(context, if (backgroundPlayEnabled) "Background Play ON" else "Background Play OFF", Toast.LENGTH_SHORT).show()
-                                        quickRowExpanded = false
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.ScreenRotation,
-                                    label = "Screen\nRotation",
-                                    onClick = {
-                                        activity?.requestedOrientation =
-                                            if (activity?.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
-                                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                                            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                        quickRowExpanded = false
-                                    }
-                                )
-                            }
+                                }
+                            )
                         }
                     }
                 }
@@ -1546,6 +1528,7 @@ fun VideoPlayerScreen(
                         },
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
+
                                         Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1555,7 +1538,7 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .liquidGlassSurface(shape = CircleShape)
-                                .clickable { isLocked = true; lockIconVisible = true; controlsVisible = false; quickRowExpanded = false },
+                                .clickable { isLocked = true; lockIconVisible = true; controlsVisible = false },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(Icons.Rounded.LockOpen, contentDescription = "Lock", tint = Color.White, modifier = Modifier.size(19.dp))
@@ -1633,7 +1616,8 @@ fun VideoPlayerScreen(
                     }
                 }
             }
-                }
+        }
+
                         AnimatedVisibility(
             visible = activeRightSheet != PlayerRightSheet.NONE && !isInPipMode,
             enter = slideInHorizontally { it } + fadeIn(),
@@ -1713,6 +1697,7 @@ fun VideoPlayerScreen(
                                 } catch (_: Exception) {}
                             }
                         }
+
                                                 HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
                         Text("Audio & Subtitles", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -1817,6 +1802,7 @@ fun VideoPlayerScreen(
                             ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
                         }
                     }
+
                                         PlayerRightSheet.SPEED -> {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { spd ->
                             SelectableOptionRow(
@@ -1911,6 +1897,7 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SUB_STYLE
                         }
                     }
+
                                         PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Row(
@@ -1993,6 +1980,7 @@ fun VideoPlayerScreen(
             }
         }
     }
+
         if (showOnlineSubDialog) {
         var searchText by remember(currentVideo.displayName) {
             mutableStateOf(OnlineSubtitleEngine.extractCleanSearchQuery(currentVideo.displayName))
@@ -2014,10 +2002,10 @@ fun VideoPlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth(0.90f)
-                    .heightIn(max = 430.dp)
+                    .heightIn(max = 335.dp)
                     .liquidGlassSurface(shape = RoundedCornerShape(22.dp), darkGlass = true)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Language, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(20.dp))
@@ -2026,7 +2014,7 @@ fun VideoPlayerScreen(
                         text = if (onlineSubResults == null) "Get subtitles online" else "Subtitles (${onlineSubResults!!.size})",
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
+                        fontSize = 15.sp,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
@@ -2036,12 +2024,12 @@ fun VideoPlayerScreen(
                         },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.Gray, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.LightGray, modifier = Modifier.size(18.dp))
                     }
                 }
                 if (onlineSubResults == null) {
                     Text(
-                        text = "Search across OpenSubtitles, SubDL & multi-source databases:",
+                        text = "Search across 26+ verified subtitle sources:",
                         color = Color.LightGray,
                         fontSize = 12.sp
                     )
@@ -2050,10 +2038,21 @@ fun VideoPlayerScreen(
                         onValueChange = { searchText = it },
                         singleLine = true,
                         label = { Text("Movie / Series name", fontSize = 12.sp) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            cursorColor = RinoxCyan,
+                            focusedBorderColor = RinoxCyan,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                            focusedLabelColor = RinoxCyan,
+                            unfocusedLabelColor = Color.LightGray,
+                            focusedContainerColor = Color.White.copy(alpha = 0.06f),
+                            unfocusedContainerColor = Color.White.copy(alpha = 0.04f)
+                        ),
                         trailingIcon = {
                             if (searchText.isNotEmpty()) {
                                 IconButton(onClick = { searchText = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = Color.LightGray, modifier = Modifier.size(16.dp))
                                 }
                             }
                         },
@@ -2068,15 +2067,16 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
+
                                         if (isSearchingOnline) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CircularProgressIndicator(color = RinoxCyan, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                            CircularProgressIndicator(color = RinoxCyan, strokeWidth = 2.5.dp, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text("Searching all subtitle sites...", color = RinoxCyan, fontSize = 12.sp)
+                            Text("Searching 26+ subtitle sources...", color = RinoxCyan, fontSize = 12.sp)
                         }
                     }
                     Row(
@@ -2084,7 +2084,7 @@ fun VideoPlayerScreen(
                         horizontalArrangement = Arrangement.End
                     ) {
                         TextButton(onClick = { showOnlineSubDialog = false }) {
-                            Text("CANCEL", color = Color.Gray, fontSize = 12.sp)
+                            Text("CANCEL", color = Color.LightGray, fontSize = 12.sp)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
@@ -2112,7 +2112,7 @@ fun VideoPlayerScreen(
                     LazyColumn(
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .heightIn(max = 250.dp),
+                            .heightIn(max = 185.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(list, key = { it.id }) { subItem ->
@@ -2122,7 +2122,7 @@ fun VideoPlayerScreen(
                                     .fillMaxWidth()
                                     .liquidGlassSurface(shape = RoundedCornerShape(12.dp), active = isSel, darkGlass = !isSel)
                                     .clickable { selectedOnlineItem = subItem }
-                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -2151,13 +2151,13 @@ fun VideoPlayerScreen(
                             }
                         }
                     }
-                                        Row(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         TextButton(onClick = { onlineSubResults = null }) {
-                            Text("BACK", color = Color.Gray, fontSize = 12.sp)
+                            Text("BACK", color = Color.LightGray, fontSize = 12.sp)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Button(
@@ -2198,7 +2198,7 @@ fun VideoPlayerScreen(
         }
     }
 
-    if (showAiTranslateDialog) {
+            if (showAiTranslateDialog) {
         var targetLang by remember { mutableStateOf("bn") }
         val sourceSub = remember(activeLocalSubFile, currentVideo.path) { findMatchingExternalSubFile() }
 
@@ -2240,7 +2240,7 @@ fun VideoPlayerScreen(
                 }
             }
         } else {
-                        Dialog(
+            Dialog(
                 onDismissRequest = {
                     if (isTranslatingSub) {
                         isAiPillMinimized = true
@@ -2253,15 +2253,15 @@ fun VideoPlayerScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth(0.88f)
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = 335.dp)
                         .liquidGlassSurface(shape = RoundedCornerShape(22.dp), darkGlass = true)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Rounded.Translate, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("AI Subtitle Translation", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        Text("AI Subtitle Translation", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                         if (isTranslatingSub) {
                             IconButton(onClick = { isAiPillMinimized = true }, modifier = Modifier.size(28.dp)) {
                                 Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "Minimize", tint = RinoxCyan, modifier = Modifier.size(18.dp))
@@ -2273,7 +2273,7 @@ fun VideoPlayerScreen(
                             },
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.Gray, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.LightGray, modifier = Modifier.size(18.dp))
                         }
                     }
 
@@ -2285,7 +2285,7 @@ fun VideoPlayerScreen(
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = { showAiTranslateDialog = false }) {
-                                Text("CLOSE", color = Color.Gray, fontSize = 12.sp)
+                                Text("CLOSE", color = Color.LightGray, fontSize = 12.sp)
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
@@ -2310,7 +2310,7 @@ fun VideoPlayerScreen(
                         LazyColumn(
                             modifier = Modifier
                                 .weight(1f, fill = false)
-                                .heightIn(max = 220.dp),
+                                .heightIn(max = 175.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(OnlineSubtitleEngine.TRANSLATE_LANGUAGES) { (code, label) ->
@@ -2320,7 +2320,7 @@ fun VideoPlayerScreen(
                                         .fillMaxWidth()
                                         .liquidGlassSurface(shape = RoundedCornerShape(12.dp), active = selected, darkGlass = !selected)
                                         .clickable { if (!isTranslatingSub) targetLang = code }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
@@ -2334,6 +2334,7 @@ fun VideoPlayerScreen(
                                 }
                             }
                         }
+
                                                 if (isTranslatingSub) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Translating with AI... $translateProgressPct%", color = RinoxCyan, fontSize = 11.sp)
@@ -2352,7 +2353,7 @@ fun VideoPlayerScreen(
                                 }
                             } else {
                                 TextButton(onClick = { showAiTranslateDialog = false }) {
-                                    Text("CANCEL", color = Color.Gray, fontSize = 12.sp)
+                                    Text("CANCEL", color = Color.LightGray, fontSize = 12.sp)
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Button(
@@ -2404,7 +2405,8 @@ fun VideoPlayerScreen(
             }
         }
     }
-        if (showInAppSubBrowser) {
+
+    if (showInAppSubBrowser) {
         val videoParentDir = remember(currentVideo.path, currentVideo.folderPath) {
             val fromPath = if (currentVideo.path.isNotEmpty()) File(currentVideo.path).parentFile else null
             val fromFolder = if (currentVideo.folderPath.isNotEmpty()) File(currentVideo.folderPath) else null
@@ -2434,23 +2436,23 @@ fun VideoPlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
-                    .heightIn(max = 390.dp)
+                    .heightIn(max = 315.dp)
                     .liquidGlassSurface(shape = RoundedCornerShape(22.dp), darkGlass = true)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(34.dp)
+                            .size(32.dp)
                             .liquidGlassSurface(shape = RoundedCornerShape(10.dp), active = true),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Subtitles, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(17.dp))
                     }
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Open subtitle file", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Open subtitle file", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Text(
                             text = currentDir.absolutePath,
                             color = RinoxCyan,
@@ -2460,7 +2462,7 @@ fun VideoPlayerScreen(
                         )
                     }
                     IconButton(onClick = { showInAppSubBrowser = false }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.Gray, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.LightGray, modifier = Modifier.size(18.dp))
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2475,16 +2477,17 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .liquidGlassSurface(shape = CircleShape, active = active)
                                 .clickable { if (targetDir.exists()) currentDir = targetDir }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(chipLabel, color = if (active) RinoxCyan else Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
+
                                 LazyColumn(
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .heightIn(max = 220.dp),
+                        .heightIn(max = 140.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     val parentDir = currentDir.parentFile
@@ -2495,7 +2498,7 @@ fun VideoPlayerScreen(
                                     .fillMaxWidth()
                                     .liquidGlassSurface(shape = RoundedCornerShape(10.dp), active = true)
                                     .clickable { currentDir = parentDir }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(Icons.Rounded.DriveFolderUpload, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(18.dp))
@@ -2510,7 +2513,7 @@ fun VideoPlayerScreen(
                                 text = "No subtitle files in this folder",
                                 color = Color.Gray,
                                 fontSize = 12.sp,
-                                modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp)
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp)
                             )
                         }
                     } else {
@@ -2534,14 +2537,14 @@ fun VideoPlayerScreen(
                                             Toast.makeText(context, "Subtitle Loaded: ${entry.name}", Toast.LENGTH_SHORT).show()
                                         }
                                     }
-                                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                                    .padding(horizontal = 11.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = if (isDir) Icons.Rounded.Folder else Icons.Rounded.Subtitles,
                                     contentDescription = null,
                                     tint = if (isDir) RinoxBlue else Color(0xFFFFD54F),
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text(
@@ -2571,14 +2574,15 @@ fun VideoPlayerScreen(
                             }
                         }
                     }
-                                }
-                                                Row(
+                }
+
+                Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = { showInAppSubBrowser = false }) {
-                        Text("Cancel", color = Color.Gray, fontSize = 12.sp)
+                        Text("Cancel", color = Color.LightGray, fontSize = 12.sp)
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
@@ -2664,3 +2668,4 @@ private fun IsolatedPlayerSeekBar(
         )
     }
 }
+
