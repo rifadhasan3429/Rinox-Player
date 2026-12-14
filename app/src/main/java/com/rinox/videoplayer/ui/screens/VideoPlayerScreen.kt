@@ -17,10 +17,13 @@ import android.os.Environment
 import android.provider.Settings
 import android.util.Rational
 import android.util.TypedValue
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
-import android.view.TextureView
-import android.view.View
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.ViewGroup
+import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -126,7 +129,7 @@ private fun IsolatedVideoSurfaceLayer(
     zoomScaleState: State<Float>,
     panXState: State<Float>,
     panYState: State<Float>,
-    onTextureReady: (TextureView) -> Unit
+    onSurfaceReady: (SurfaceView) -> Unit
 ) {
     AndroidView(
         factory = { ctx ->
@@ -139,26 +142,24 @@ private fun IsolatedVideoSurfaceLayer(
                 setAspectRatio(boundAspect)
                 resizeMode = boundResizeMode
             }
-            val textureView = TextureView(ctx).apply {
+            val surfaceView = SurfaceView(ctx).apply {
                 layoutParams = FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT
                 )
-                isOpaque = true
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
             }
-            onTextureReady(textureView)
-            aspectFrame.addView(textureView)
+            onSurfaceReady(surfaceView)
+            aspectFrame.addView(surfaceView)
             aspectFrame
         },
         update = { aspectFrame ->
             aspectFrame.setAspectRatio(boundAspect)
             aspectFrame.resizeMode = boundResizeMode
             if (boundPlayer != null && aspectFrame.getTag(Int.MAX_VALUE) !== boundPlayer) {
-                val tv = aspectFrame.getChildAt(0) as? TextureView
-                if (tv != null) {
-                    onTextureReady(tv)
-                    boundPlayer.setVideoTextureView(tv)
+                val sv = aspectFrame.getChildAt(0) as? SurfaceView
+                if (sv != null) {
+                    onSurfaceReady(sv)
+                    boundPlayer.setVideoSurfaceView(sv)
                 }
                 aspectFrame.setTag(Int.MAX_VALUE, boundPlayer)
             }
@@ -331,7 +332,7 @@ fun VideoPlayerScreen(
 
     val engine = remember { RinoxPlayerEngine(context) }
     var activePlayer by remember { mutableStateOf<ExoPlayer?>(null) }
-    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+    var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
     var decoderMode by remember { mutableStateOf(settings.defaultDecoder) }
     var isPlaying by remember { mutableStateOf(true) }
     val currentPosState = remember { mutableLongStateOf(0L) }
@@ -340,7 +341,7 @@ fun VideoPlayerScreen(
     var quickRowExpanded by remember { mutableStateOf(false) }
     var activeRightSheet by remember { mutableStateOf(PlayerRightSheet.NONE) }
     var showInAppSubBrowser by remember { mutableStateOf(false) }
-        var showOnlineSubDialog by remember { mutableStateOf(false) }
+    var showOnlineSubDialog by remember { mutableStateOf(false) }
     var onlineSubResults by remember { mutableStateOf<List<OnlineSubtitleItem>?>(null) }
     var showAiTranslateDialog by remember { mutableStateOf(false) }
     var isTranslatingSub by remember { mutableStateOf(false) }
@@ -518,25 +519,36 @@ fun VideoPlayerScreen(
         }
     }
 
-    fun captureScreenshot() {
+        fun captureScreenshot() {
+        val sv = surfaceViewRef
+        if (sv == null || sv.width <= 0 || sv.height <= 0 || !sv.holder.surface.isValid) {
+            Toast.makeText(context, "Unable to capture frame", Toast.LENGTH_SHORT).show()
+            return
+        }
         try {
-            val bmp = textureViewRef?.bitmap
-            if (bmp != null) {
-                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "RinoxPlayer")
-                if (!dir.exists()) dir.mkdirs()
-                val file = File(dir, "Rinox_${System.currentTimeMillis()}.jpg")
-                FileOutputStream(file).use { out ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            val bmp = Bitmap.createBitmap(sv.width, sv.height, Bitmap.Config.ARGB_8888)
+            PixelCopy.request(sv, bmp, { copyResult ->
+                if (copyResult == PixelCopy.SUCCESS) {
+                    try {
+                        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "RinoxPlayer")
+                        if (!dir.exists()) dir.mkdirs()
+                        val file = File(dir, "Rinox_${System.currentTimeMillis()}.jpg")
+                        FileOutputStream(file).use { out ->
+                            bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        }
+                        MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
+                        Toast.makeText(context, "Screenshot saved to Pictures/RinoxPlayer", Toast.LENGTH_SHORT).show()
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Screenshot save failed", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    Toast.makeText(context, "Unable to capture frame", Toast.LENGTH_SHORT).show()
                 }
-                MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
-                Toast.makeText(context, "Screenshot saved to Pictures/RinoxPlayer", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "Unable to capture frame", Toast.LENGTH_SHORT).show()
-            }
+            }, Handler(Looper.getMainLooper()))
         } catch (_: Exception) {
             Toast.makeText(context, "Screenshot failed", Toast.LENGTH_SHORT).show()
         }
-    }
+        }
 
     LaunchedEffect(Unit) {
         val savedPct = settingsManager.getSavedPlayerBrightness()
@@ -1525,19 +1537,18 @@ fun VideoPlayerScreen(
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         IsolatedPlayerSeekBar(
-                            currentPosState = currentPosState,
-                            durationState = durationState,
-                            seekBarFlat = seekBarFlat,
-                            showRemainingTime = showRemainingTime,
-                            onSeek = { pos ->
-                                currentPosState.longValue = pos
-                                activePlayer?.seekTo(pos)
-                            },
-                            onToggleRemaining = { showRemainingTime = !showRemainingTime }
-                        )
-                    }
-
-                                        Row(
+                        currentPosState = currentPosState,
+                        durationState = durationState,
+                        seekBarFlat = seekBarFlat,
+                        showRemainingTime = showRemainingTime,
+                        onSeek = { pos ->
+                            currentPosState.longValue = pos
+                            activePlayer?.seekTo(pos)
+                        },
+                        onToggleRemaining = { showRemainingTime = !showRemainingTime }
+                    )
+                                            
+                       Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
