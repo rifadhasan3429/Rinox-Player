@@ -8,62 +8,105 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.rinox.videoplayer.ui.theme.RinoxBlue
 import com.rinox.videoplayer.ui.theme.RinoxCyan
-import kotlin.math.roundToInt
 
+internal fun Modifier.liquidGlassSurface(
+    shape: Shape,
+    active: Boolean = false,
+    accentColor: Color = RinoxCyan,
+    darkGlass: Boolean = false
+): Modifier = composed {
+    val fillBrush = when {
+        active -> Brush.verticalGradient(
+            colors = listOf(
+                accentColor.copy(alpha = 0.34f),
+                accentColor.copy(alpha = 0.16f)
+            )
+        )
+        darkGlass -> Brush.verticalGradient(
+            colors = listOf(
+                Color(0xB8181E2B),
+                Color(0xD90E131D)
+            )
+        )
+        else -> Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.20f),
+                Color.White.copy(alpha = 0.08f)
+            )
+        )
+    }
+
+    val rimBrush = if (active) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.72f),
+                accentColor.copy(alpha = 0.55f),
+                accentColor.copy(alpha = 0.80f)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.55f),
+                Color.White.copy(alpha = 0.14f),
+                Color.White.copy(alpha = 0.34f)
+            )
+        )
+    }
+
+    this
+        .clip(shape)
+        .background(fillBrush)
+        .border(width = 1.dp, brush = rimBrush, shape = shape)
+}
 @Composable
-internal fun SelectableOptionRow(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val bgColor = if (selected) RinoxBlue.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.07f)
-    val borderColor = if (selected) RinoxCyan.copy(alpha = 0.70f) else Color.White.copy(alpha = 0.14f)
-
+internal fun SelectableOptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(bgColor)
-            .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+            .background(if (selected) RinoxCyan.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.06f))
+            .border(1.dp, if (selected) RinoxCyan else Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
             .clickable { onClick() }
-            .padding(horizontal = 11.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = label,
-            color = if (selected) RinoxCyan else Color.White,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
         Icon(
             imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-            contentDescription = if (selected) "Selected" else "Unselected",
-            tint = if (selected) RinoxCyan else Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.size(19.dp)
+            contentDescription = null,
+            tint = if (selected) RinoxCyan else Color.Gray,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
+
 @Composable
 internal fun MxRoundCircleButton(
     icon: ImageVector,
@@ -73,21 +116,25 @@ internal fun MxRoundCircleButton(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(if (active) RinoxBlue.copy(alpha = 0.55f) else Color(0x88181C24))
+            .size(38.dp)
+            .liquidGlassSurface(shape = CircleShape, active = active)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (active) RinoxCyan else Color.White,
+            modifier = Modifier.size(19.dp)
+        )
         if (showBadgeDot) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(5.dp)
+                    .padding(6.dp)
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFE53935))
+                    .background(Color(0xFFFF4D4D))
             )
         }
     }
@@ -101,16 +148,19 @@ internal fun MxRoundTextButton(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .background(if (active) RinoxBlue.copy(alpha = 0.55f) else Color(0x88181C24))
+            .size(38.dp)
+            .liquidGlassSurface(shape = CircleShape, active = active)
             .clickable { onClick() },
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = text,
+            color = if (active) RinoxCyan else Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
-
 @Composable
 internal fun MxLabeledCircleItem(
     icon: ImageVector? = null,
@@ -123,15 +173,42 @@ internal fun MxLabeledCircleItem(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .width(58.dp)
+            .width(64.dp)
             .clickable { onClick() }
     ) {
-        if (textOverride != null) {
-            MxRoundTextButton(text = textOverride, active = active, onClick = onClick)
-        } else if (icon != null) {
-            MxRoundCircleButton(icon = icon, active = active, showBadgeDot = showBadgeDot, onClick = onClick)
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .liquidGlassSurface(shape = CircleShape, active = active),
+            contentAlignment = Alignment.Center
+        ) {
+            if (textOverride != null) {
+                Text(
+                    text = textOverride,
+                    color = if (active) RinoxCyan else Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) RinoxCyan else Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            if (showBadgeDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(7.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF4D4D))
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(5.dp))
         Text(
             text = label,
             color = Color.White,
@@ -142,37 +219,22 @@ internal fun MxLabeledCircleItem(
         )
     }
 }
+
 @Composable
-internal fun PanelActionRow(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit
-) {
+internal fun PanelActionRow(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.08f))
-            .border(1.dp, RinoxBlue.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
             .clickable { onClick() }
-            .padding(horizontal = 11.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = RinoxCyan, modifier = Modifier.size(18.dp))
         Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f)
-        )
-        Icon(
-            imageVector = Icons.Rounded.ChevronRight,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.65f),
-            modifier = Modifier.size(18.dp)
-        )
+        Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -187,25 +249,19 @@ internal fun VerticalEdgeSliderHud(
     val fraction = (valuePercent / maxPercent).coerceIn(0f, 1f)
     Column(
         modifier = modifier
-            .width(44.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .background(Color(0xC810141D))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
-            .padding(vertical = 10.dp, horizontal = 6.dp),
+            .width(50.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color(0xCC0D121B))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+            .padding(vertical = 10.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = "${valuePercent.roundToInt()}%",
-            color = Color.White,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
+        Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(20.dp))
         Box(
             modifier = Modifier
                 .width(6.dp)
-                .height(130.dp)
+                .height(104.dp)
                 .clip(CircleShape)
                 .background(Color.White.copy(alpha = 0.22f)),
             contentAlignment = Alignment.BottomCenter
@@ -218,11 +274,11 @@ internal fun VerticalEdgeSliderHud(
                     .background(accentColor)
             )
         }
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accentColor,
-            modifier = Modifier.size(18.dp)
+        Text(
+            text = "${valuePercent.roundToInt()}%",
+            color = Color.White,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
         )
     }
 }
