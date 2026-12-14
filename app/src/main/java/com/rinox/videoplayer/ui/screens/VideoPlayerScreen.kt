@@ -291,6 +291,18 @@ fun VideoPlayerScreen(
     var isTapSeekHud by remember { mutableStateOf(false) }
     var activeEdgeHud by remember { mutableStateOf(ActiveEdgeHud.NONE) }
 
+    var zoomHudText by remember { mutableStateOf<String?>(null) }
+    var zoomHudVisible by remember { mutableStateOf(false) }
+    var zoomHudTriggerId by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(zoomHudTriggerId) {
+        if (zoomHudTriggerId > 0) {
+            zoomHudVisible = true
+            delay(1600L)
+            zoomHudVisible = false
+        }
+    }
+    
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxSystemVol = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var smoothVolume by remember {
