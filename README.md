@@ -1,71 +1,240 @@
-# 🎬 Rinox Player — Flagship 4K Ultra HD & AI-Powered Video Player for Android
-
-<p align="left">
-  <img src="https://shields.io" alt="Release" />
-  <img src="https://shields.io" alt="Downloads" />
-  <img src="https://shields.io" alt="License" />
-  <img src="https://shields.io" alt="Platform" />
-</p>
-
-**Rinox Player** is a next-generation, privacy-first **4K Ultra HD Video Player for Android**, built from the ground up with **Kotlin & Jetpack Compose (Material 3)** and powered by a custom-tuned **AndroidX Media3 + NextLib FFmpeg Engine**. Crafted specifically for **media consumers**, cinephiles, anime fans, and binge-watchers, it combines **zero-latency 0.0s scrubbing**, **60/120/240 FPS hardware-isolated playback**, **in-app multi-source subtitle search**, and **real-time AI Subtitle Translation**—with zero ads and zero tracking.
-
----
-
-## 📸 Screenshots
+# 🎬 RINOX PLAYER
+### Beyond Playback. Into the Experience.
 
 <p align="center">
-  <img src="s1.jpg" width="22%" />
-  <img src="s2.jpg" width="22%" />
-  <img src="s3.jpg" width="22%" />
-  <img src="s4.jpg" width="22%" />
+  <img src="https://img.shields.io/badge/ANDROID-MEDIA_PLAYER-111827?style=for-the-badge&logo=android&logoColor=3DDC84" />
+  <img src="https://img.shields.io/badge/ENGINE-MEDIA3_%2B_FFMPEG-2563EB?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/AI-SUBTITLE_TRANSLATION-7C3AED?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/LICENSE-GPL--3.0-16A34A?style=for-the-badge" />
 </p>
+
+<p align="center"><b>A powerful Android media experience engineered for people who expect more from their player.</b></p>
+
 <p align="center">
-  <img src="s5.jpg" width="88%" />
+  <a href="https://github.com/rifadhasan3429/Rinox-Player/releases"><img src="https://img.shields.io/badge/⬇_DOWNLOAD_LATEST-Release-00C853?style=for-the-badge" /></a>
+  <a href="https://github.com/rifadhasan3429/Rinox-Player"><img src="https://img.shields.io/badge/VIEW_SOURCE-GitHub-181717?style=for-the-badge&logo=github" /></a>
 </p>
 
 ---
 
-## ✨ Built for Serious Media Consumers
+## ◈ THE NEXT CHAPTER OF ANDROID MEDIA PLAYBACK
 
-* **🚀 Hybrid HW / HW+ / SW Media3 & FFmpeg Engine:** Effortlessly decodes **4K, 8K, 10-bit HDR, HEVC (H.265), AV1, MKV, MP4, AVI, MOV, FLV**, and high-bitrate WEB-DL releases with automatic IO glitch recovery.
-* **⚡ Zero-Recomposition 60–240 FPS Pipeline:** Hardware-isolated video rendering ensures **zero frame drops** even while adjusting brightness/volume, scrubbing, or opening floating multi-window apps.
-* **⏱️ 0.0s Instant Scrubbing & Smart Gestures:** Frame-accurate zero-latency seeking, pinch-to-zoom & pan up to 400%, hold-for-2.0x speed, A–B repeat, and direction-locked edge swipes with vertical HUD sliders.
-* **🌐 In-App Multi-Source Online Subtitles:** Automatically detects clean movie/episode titles and searches across major subtitle databases directly inside the player—download and apply `.srt` / `.vtt` / `.ass` tracks in one tap without opening a browser.
-* **🤖 Live AI Subtitle Translation (15+ Languages):** Translate any downloaded or local subtitle file into **Bengali (বাংলা), English, Hindi, Korean, Japanese, Arabic, Spanish**, and more right inside the player with a draggable floating progress pill that never blocks your video.
-* **🎛️ Studio Audio & Custom Subtitle Styling:** Multi-track audio switcher, 200% software volume boost, built-in Equalizer presets, background audio playback, and full control over subtitle size, color, shadow/outline, position, and sync.
-* **⚡ Instant Library Cache & Smart Organization:** Zero-wait startup cache for massive media libraries, natural episode sorting (`S01E01` -> `S01E10`), batch file management, and a PIN-protected **Privacy Vault**.
-* **🖤 True Pitch-Black AMOLED UI & In-App Updates:** Battery-saving AMOLED dark & crisp light themes, Picture-in-Picture (PiP), and seamless **GitHub Releases In-App Auto-Updater**.
+**Rinox Player** is a feature-rich Android video player built around a simple philosophy:
 
----
+> Playback should never feel ordinary.
 
-## 📥 Download Latest Release
+Powered by **Kotlin, Jetpack Compose, AndroidX Media3 and NextLib FFmpeg Extensions**, Rinox brings together advanced playback controls, multi-source subtitle discovery, AI-powered subtitle translation, audio customization, intelligent media organization and privacy-focused features.
 
-Download the latest signed APK directly from [GitHub Releases](https://github.com/rifadhasan3429/Rinox-Player/releases) or install via **Orion Store**:
-
-| APK Variant | Recommended Devices |
-| :--- | :--- |
-| **`Rinox-Player-arm64-v8a.apk`** | Recommended for all modern 64-bit Android smartphones & tablets. |
-| **`Rinox-Player-armeabi-v7a.apk`** | Compatible with legacy 32-bit Android devices. |
+From everyday video playback to high-quality media libraries, Rinox aims to bring a more complete and customizable viewing experience into one application.
 
 ---
 
-## 🛡️ Privacy & Permissions Promise
+## ◈ EXPERIENCE RINOX
 
-* **100% Ad-Free & Zero Telemetry:** No ads, no analytics SDKs, and zero background data collection.
-* **Transparent Network Usage:** Internet permission is used strictly when you search/download online subtitles, run AI subtitle translation, or check for app updates on GitHub.
-
----
-
-## 🛠️ Tech Stack
-
-* **Language:** Kotlin
-* **UI Framework:** Jetpack Compose (Material 3)
-* **Media & Codec Core:** AndroidX Media3 (ExoPlayer) + NextLib FFmpeg Extensions
-* **CI/CD:** Gradle Kotlin DSL + GitHub Actions
+<p align="center">
+  <img src="s1.jpg" width="24%" />
+  <img src="s2.jpg" width="24%" />
+  <img src="s3.jpg" width="24%" />
+  <img src="s4.jpg" width="24%" />
+</p>
+<p align="center"><img src="s5.jpg" width="90%" /></p>
 
 ---
 
-## 👨‍💻 Author & License
+# ⚡ THE ENGINEERING BEHIND THE EXPERIENCE
 
-Crafted with ❤️ by **Rifad Hasan**  
-Licensed under the **GPL-3.0 License** — star ⭐ the repository, open issues, or share feedback anytime!
+## 01 — HYBRID MEDIA ENGINE
+
+A playback architecture built around AndroidX Media3 and NextLib FFmpeg Extensions.
+
+| Capability | Technology |
+|---|---|
+| Playback Core | AndroidX Media3 / ExoPlayer |
+| Extended Decoding | NextLib FFmpeg Extensions |
+| Hardware Decoding | HW |
+| Enhanced Hardware Mode | HW+ |
+| Software Decoding | SW |
+| Video Container Support | MKV, MP4, AVI, MOV, FLV and others |
+| Video Features | High-resolution and high-frame-rate playback, device-dependent |
+
+**Designed for flexibility:** Choose between available decoding modes depending on the media file and device capabilities.
+
+## 02 — ADVANCED PLAYBACK CONTROLS
+
+Your video. Your controls. Your viewing experience.
+
+- Gesture-based brightness and volume control.
+- Interactive seek bar and playback navigation.
+- Pinch-to-zoom and video panning.
+- Crop, Stretch and aspect-ratio controls.
+- Playback speed control.
+- A–B repeat.
+- Multi-track audio selection.
+- Picture-in-Picture support.
+
+## 03 — SUBTITLE INTELLIGENCE
+
+### More than just loading subtitles.
+
+Rinox integrates online subtitle discovery directly into the player.
+
+- Multi-source online subtitle search.
+- Automatic movie and episode title detection.
+- Download and apply subtitles in-app.
+- Support for SRT, VTT and ASS subtitle formats.
+- Custom subtitle size, color, shadow, outline and position.
+- Subtitle synchronization and delay adjustment.
+- Local and external subtitle loading.
+
+### AI SUBTITLE TRANSLATION
+
+<p align="center"><img src="https://img.shields.io/badge/AI_POWERED-Subtitle_Translation-8B5CF6?style=for-the-badge" /></p>
+
+Translate subtitle files into multiple languages without leaving the player.
+
+**Languages include:** বাংলা · English · Hindi · Korean · Japanese · Arabic · Spanish · and more.
+
+A floating translation progress indicator keeps the translation workflow integrated with playback.
+
+## 04 — AUDIO CONTROL & CUSTOMIZATION
+
+A more configurable listening experience.
+
+- Built-in Equalizer presets.
+- Software volume boost up to 200%.
+- Multi-track audio switching.
+- Background audio playback.
+- Customizable audio and subtitle settings.
+
+## 05 — INTELLIGENT MEDIA LIBRARY
+
+Keep your media collection organized.
+
+- Folder and video browsing.
+- Natural episode sorting (`S01E01` → `S01E10`).
+- Search and media organization.
+- Batch file management.
+- PIN-protected Privacy Vault.
+- Fast library startup through caching.
+
+## 06 — A DISPLAY EXPERIENCE THAT FEELS PERSONAL
+
+<p align="center">
+  <img src="https://img.shields.io/badge/DARK-True_Black_AMOLED-000000?style=for-the-badge" />
+  <img src="https://img.shields.io/badge/LIGHT-Crisp_Light_Theme-F3F4F6?style=for-the-badge" />
+</p>
+
+- True black AMOLED-oriented dark interface.
+- Clean light theme.
+- Custom player controls.
+- Immersive viewing experience.
+- Integrated Picture-in-Picture.
+
+---
+
+# ◈ HOW RINOX WORKS
+
+```mermaid
+flowchart TD
+    A["📁 Media Library"] --> B["🎬 Rinox Player"]
+    B --> C["⚙️ Media3 Playback Engine"]
+    C --> D["NextLib FFmpeg Extensions"]
+    C --> E["Hardware / Software Decoding"]
+    B --> F["🌐 Online Subtitle Engine"]
+    F --> G["⬇️ Download & Apply"]
+    G --> H["🤖 AI Subtitle Translation"]
+    B --> I["🎛️ Audio Customization"]
+    B --> J["🔒 Privacy Vault"]
+```
+
+---
+
+# ◈ RINOX CAPABILITY MATRIX
+
+| Category | Rinox Player |
+|---|---|
+| Hybrid HW / HW+ / SW Modes | ✓ |
+| Extended FFmpeg Playback | ✓ |
+| High-Resolution Video | ✓ |
+| High-FPS Playback | Device-dependent |
+| Online Subtitle Search | ✓ |
+| AI Subtitle Translation | ✓ |
+| Subtitle Customization | ✓ |
+| Audio Equalizer | ✓ |
+| Software Volume Boost | ✓ |
+| Picture-in-Picture | ✓ |
+| Privacy Vault | ✓ |
+| Batch Media Management | ✓ |
+
+*Actual playback capability depends on the device, Android version, decoder availability, media format and source file.*
+
+---
+
+# ◈ DOWNLOAD RINOX PLAYER
+
+<p align="center">
+  <a href="https://github.com/rifadhasan3429/Rinox-Player/releases"><img src="https://img.shields.io/badge/GET_RINOX_PLAYER-00C853?style=for-the-badge&logo=android&logoColor=white" /></a>
+</p>
+
+Download the latest available release:
+
+| APK Variant | Device Compatibility |
+|---|---|
+| `Rinox-Player-arm64-v8a.apk` | Modern 64-bit Android devices |
+| `Rinox-Player-armeabi-v7a.apk` | Compatible 32-bit Android devices |
+
+**Always download the latest APK from the official Releases page.**
+
+[→ Official GitHub Releases](https://github.com/rifadhasan3429/Rinox-Player/releases)
+
+---
+
+# ◈ PRIVACY IS NOT AN AFTERTHOUGHT
+
+Rinox is designed with a privacy-first approach.
+
+- No advertisements.
+- No analytics SDKs.
+- No intentional telemetry collection.
+- PIN-protected Privacy Vault.
+
+### Transparent Internet Usage
+
+Internet access is used for supported online functionality, including:
+- Online subtitle search and downloads.
+- AI subtitle translation.
+- GitHub release and application update checks.
+
+---
+
+# ◈ BUILT WITH MODERN ANDROID TECHNOLOGY
+
+| Layer | Technology |
+|---|---|
+| Primary Language | Kotlin |
+| UI Framework | Jetpack Compose |
+| UI Components | Material 3 |
+| Playback Framework | AndroidX Media3 |
+| Extended Media Support | NextLib FFmpeg Extensions |
+| Build System | Gradle Kotlin DSL |
+| Automation | GitHub Actions |
+
+---
+
+# ◈ PROJECT VISION
+
+Rinox Player is an evolving project.
+
+The goal is not simply to add more buttons or more settings. The goal is to develop a cohesive media platform where playback performance, audio quality, subtitle intelligence, customization and usability work together.
+
+**Inspired by the best ideas in media playback. Built with its own identity.**
+
+---
+
+<p align="center">
+  <b>RINOX PLAYER</b><br/>
+  <i>Engineered for the way you watch.</i><br/><br/>
+  Crafted by <b>Rifad Hasan</b><br/>
+  Licensed under <a href="LICENSE">GNU GPL-3.0</a><br/><br/>
+  ⭐ If you find Rinox interesting, consider starring the repository.
+</p>
