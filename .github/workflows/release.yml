@@ -1,0 +1,119 @@
+
+name: Rinox Player Final Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Final version (example: 1.0.209)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and Publish Final Release
+    runs-on: ubuntu-latest
+
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate release version
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -e
+
+          if ! [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: Version must be like 1.0.209"
+            exit 1
+          fi
+
+          TAG="v${VERSION_NAME}"
+
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "ERROR: This release tag already exists."
+            exit 1
+          fi
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: "temurin"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Decode Original Signing Key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -e
+
+          if [ -z "$KEYSTORE_BASE64" ] || \
+             [ -z "$KEY_ALIAS" ] || \
+             [ -z "$KEY_PASSWORD" ]; then
+            echo "ERROR: Signing secrets are missing."
+            exit 1
+          fi
+
+          echo "$KEYSTORE_BASE64" | base64 --decode > app/release.jks
+
+          if [ ! -s app/release.jks ]; then
+            echo "ERROR: Original signing key is invalid."
+            exit 1
+          fi
+
+      - name: Build Final APKs
+        env:
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          APP_VERSION_CODE: ${{ github.run_id }}
+          APP_VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          gradle assembleRelease --stacktrace
+
+      - name: Verify Final APKs
+        run: |
+          set -e
+
+          APK_DIR="app/build/outputs/apk/release"
+
+          ARM64=$(find "$APK_DIR" -type f -name '*arm64-v8a*.apk' -print -quit)
+          ARM32=$(find "$APK_DIR" -type f -name '*armeabi-v7a*.apk' -print -quit)
+
+          if [ -z "$ARM64" ] || [ -z "$ARM32" ]; then
+            echo "ERROR: Required APK architectures are missing."
+            exit 1
+          fi
+
+          echo "Both APK architectures verified."
+
+      - name: Publish Final GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version_name }}
+          name: Rinox Player v${{ inputs.version_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          files: |
+            app/build/outputs/apk/release/*.apk
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f app/release.jks
+        
