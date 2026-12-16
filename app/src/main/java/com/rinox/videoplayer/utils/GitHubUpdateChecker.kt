@@ -1,18 +1,15 @@
 package com.rinox.videoplayer.utils
 
 import android.app.DownloadManager
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -34,136 +31,135 @@ object GitHubUpdateChecker {
 
     private const val GITHUB_USER = "rifadhasan3429"
     private const val REPO_NAME = "Rinox-Player"
+    private const val DOWNLOAD_TIMEOUT_MS = 30L * 60L * 1000L
+    private const val POLL_INTERVAL_MS = 500L
+    private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
-    private fun getLatestReleaseApiUrl(): String {
-        return "https://api.github.com/repos/$GITHUB_USER/$REPO_NAME/releases/latest"
-    }
+    private fun getLatestReleaseApiUrl(): String =
+        "https://api.github.com/repos/$GITHUB_USER/$REPO_NAME/releases/latest"
 
-    private fun getFallbackReleasesPageUrl(): String {
-        return "https://github.com/$GITHUB_USER/$REPO_NAME/releases/latest"
-    }
+    private fun getFallbackReleasesPageUrl(): String =
+        "https://github.com/$GITHUB_USER/$REPO_NAME/releases/latest"
 
     fun getCurrentAppVersion(context: Context): String {
         return try {
-            val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pInfo.versionName ?: "1.0.0"
+            val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
+            packageInfo.versionName ?: "1.0.0"
         } catch (_: Exception) {
             "1.0.0"
         }
     }
+
     suspend fun checkForUpdate(context: Context): GitHubReleaseInfo? = withContext(Dispatchers.IO) {
+        var connection: HttpURLConnection? = null
         try {
-            val url = URL(getLatestReleaseApiUrl())
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            connection = (URL(getLatestReleaseApiUrl()).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 10000
-                readTimeout = 10000
+                connectTimeout = 10_000
+                readTimeout = 15_000
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "RinoxPlayer-Android")
             }
 
-            if (conn.responseCode != 200) {
-                conn.disconnect()
+            if (connection.responseCode != HttpURLConnection.HTTP_OK) {
                 return@withContext null
             }
 
-            val body = conn.inputStream.bufferedReader().use { it.readText() }
-            conn.disconnect()
-
-            val json = JSONObject(body)
+            val jsonText = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(jsonText)
             val tagName = json.optString("tag_name", "").trim()
-            val cleanRemoteVersion = tagName.removePrefix("v").removePrefix("V").trim()
-            val releaseNotes = json.optString("body", "Bug fixes and performance improvements.")
-            val htmlUrl = json.optString("html_url", getFallbackReleasesPageUrl())
+            val remoteVersion = tagName.removePrefix("v").removePrefix("V").trim()
+
+            // Accept stable numeric versions only; ignore malformed or prerelease tags.
+            if (!remoteVersion.matches(Regex("\\d+(\\.\\d+){1,3}"))) {
+                return@withContext null
+            }
 
             val supportedAbis = Build.SUPPORTED_ABIS.map { it.lowercase() }
-            val primaryAbi = supportedAbis.firstOrNull() ?: "arm64-v8a"
+            val assets = json.optJSONArray("assets") ?: return@withContext null
+            val apkAssets = mutableListOf<Pair<String, String>>()
 
-            var matchedApkUrl: String? = null
-            var matchedApkName: String? = null
-            var fallbackApkUrl: String? = null
-            var fallbackApkName: String? = null
-
-            val assets = json.optJSONArray("assets")
-            if (assets != null) {
-                for (i in 0 until assets.length()) {
-                    val asset = assets.getJSONObject(i)
-                    val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        val dlUrl = asset.optString("browser_download_url", "")
-                        if (fallbackApkUrl == null && dlUrl.isNotEmpty()) {
-                            fallbackApkUrl = dlUrl
-                            fallbackApkName = name
-                        }
-                        if (name.contains(primaryAbi, ignoreCase = true) && dlUrl.isNotEmpty()) {
-                            matchedApkUrl = dlUrl
-                            matchedApkName = name
-                            break
-                        }
-                    }
+            for (index in 0 until assets.length()) {
+                val asset = assets.optJSONObject(index) ?: continue
+                val name = asset.optString("name", "")
+                val downloadUrl = asset.optString("browser_download_url", "")
+                if (name.endsWith(".apk", ignoreCase = true) &&
+                    downloadUrl.startsWith("https://", ignoreCase = true)
+                ) {
+                    apkAssets += name to downloadUrl
                 }
             }
 
-            val finalUrl = matchedApkUrl ?: fallbackApkUrl
-            val finalName = matchedApkName ?: fallbackApkName
-            val currentVersion = getCurrentAppVersion(context)
+            // Choose only an APK matching an ABI supported by this device.
+            // Never fall back to an arbitrary APK from the release.
+            val selectedAsset = supportedAbis.firstNotNullOfOrNull { abi ->
+                apkAssets.firstOrNull { (name, _) ->
+                    name.contains(abi, ignoreCase = true)
+                }
+            } ?: apkAssets.firstOrNull { (name, _) ->
+                name.contains("universal", ignoreCase = true)
+            }
 
-            if (cleanRemoteVersion.isNotEmpty() && isNewerVersion(cleanRemoteVersion, currentVersion)) {
+            val currentVersion = getCurrentAppVersion(context)
+            if (selectedAsset != null && isNewerVersion(remoteVersion, currentVersion)) {
                 GitHubReleaseInfo(
                     tagName = tagName,
-                    versionName = cleanRemoteVersion,
-                    releaseNotes = releaseNotes,
-                    apkDownloadUrl = finalUrl,
-                    apkFileName = finalName,
-                    htmlPageUrl = htmlUrl
+                    versionName = remoteVersion,
+                    releaseNotes = json.optString(
+                        "body",
+                        "Bug fixes and performance improvements."
+                    ),
+                    apkDownloadUrl = selectedAsset.second,
+                    apkFileName = selectedAsset.first,
+                    htmlPageUrl = json.optString("html_url", getFallbackReleasesPageUrl())
                 )
             } else {
                 null
             }
         } catch (_: Exception) {
             null
+        } finally {
+            connection?.disconnect()
         }
     }
+
     private fun isNewerVersion(remote: String, local: String): Boolean {
-        return try {
-            val rParts = remote.split(".").map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
-            val lParts = local.split(".").map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
-            val maxLen = maxOf(rParts.size, lParts.size)
-            for (i in 0 until maxLen) {
-                val r = rParts.getOrElse(i) { 0 }
-                val l = lParts.getOrElse(i) { 0 }
-                if (r > l) return true
-                if (r < l) return false
-            }
-            false
-        } catch (_: Exception) {
-            remote != local
+        val remoteParts = remote.split('.').map { it.toLongOrNull() ?: return false }
+        val localParts = local.removePrefix("v").removePrefix("V")
+            .split('.').map { it.toLongOrNull() ?: 0L }
+        val maxParts = maxOf(remoteParts.size, localParts.size)
+
+        for (index in 0 until maxParts) {
+            val remotePart = remoteParts.getOrElse(index) { 0L }
+            val localPart = localParts.getOrElse(index) { 0L }
+            if (remotePart > localPart) return true
+            if (remotePart < localPart) return false
         }
+        return false
     }
 
     fun canInstallUnknownApps(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             context.packageManager.canRequestPackageInstalls()
-        } else {
-            true
-        }
     }
 
     fun openInstallPermissionSettings(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            } catch (_: Exception) {
-                Toast.makeText(context, "Please enable 'Install unknown apps' in Settings", Toast.LENGTH_LONG).show()
-            }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        try {
+            val intent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(
+                context,
+                "Please allow Rinox Player to install unknown apps in Settings.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
+
     suspend fun downloadAndInstallInApp(
         context: Context,
         release: GitHubReleaseInfo,
@@ -171,81 +167,145 @@ object GitHubUpdateChecker {
         onFinished: (Boolean, String) -> Unit
     ) = withContext(Dispatchers.IO) {
         val downloadUrl = release.apkDownloadUrl
-        if (downloadUrl.isNullOrEmpty()) {
+        if (downloadUrl.isNullOrBlank() || !downloadUrl.startsWith("https://", true)) {
             withContext(Dispatchers.Main) {
-                onFinished(false, "No compatible APK found in release.")
+                onFinished(false, "No compatible APK found in the latest release.")
+            }
+            return@withContext
+        }
+
+        var downloadId = -1L
+        val downloadManager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        if (downloadManager == null) {
+            withContext(Dispatchers.Main) {
+                onFinished(false, "Android Download Manager is unavailable.")
             }
             return@withContext
         }
 
         try {
-            val updatesDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "updates").apply {
-                if (!exists()) mkdirs()
-                listFiles()?.forEach { it.delete() }
+            val baseDirectory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                ?: throw IllegalStateException("App download storage is unavailable.")
+            val updatesDirectory = File(baseDirectory, "updates")
+            if (!updatesDirectory.exists() && !updatesDirectory.mkdirs()) {
+                throw IllegalStateException("Could not create the update folder.")
             }
-            val fileName = "RinoxPlayer_v${release.versionName}.apk"
-            val destFile = File(updatesDir, fileName)
+
+            val safeVersion = release.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val fileName = "RinoxPlayer_v$safeVersion.apk"
+            val destinationFile = File(updatesDirectory, fileName)
+            if (destinationFile.exists() && !destinationFile.delete()) {
+                throw IllegalStateException("Could not prepare the update file.")
+            }
 
             val request = DownloadManager.Request(Uri.parse(downloadUrl)).apply {
                 setTitle("Updating Rinox Player")
                 setDescription("Downloading v${release.versionName}...")
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                setDestinationUri(Uri.fromFile(destFile))
-                setMimeType("application/vnd.android.package-archive")
+                setMimeType(APK_MIME_TYPE)
+                setDestinationInExternalFilesDir(
+                    context,
+                    Environment.DIRECTORY_DOWNLOADS,
+                    "updates/$fileName"
+                )
             }
 
-            val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val downloadId = dm.enqueue(request)
+            downloadId = downloadManager.enqueue(request)
+            val startedAt = System.currentTimeMillis()
+            var completed = false
+            var failureMessage = "Update download failed. Please try again."
 
-            var downloading = true
-            var success = false
+            while (!completed) {
+                if (System.currentTimeMillis() - startedAt > DOWNLOAD_TIMEOUT_MS) {
+                    failureMessage = "Update download timed out. Please try again."
+                    break
+                }
 
-            while (downloading) {
-                val query = DownloadManager.Query().setFilterById(downloadId)
-                val cursor: Cursor? = dm.query(query)
-                if (cursor != null && cursor.moveToFirst()) {
-                    val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
-                    val bytesIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-                    val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val cursor: android.database.Cursor? = downloadManager.query(
+                    DownloadManager.Query().setFilterById(downloadId)
+                )
 
-                    val status = if (statusIdx >= 0) cursor.getInt(statusIdx) else DownloadManager.STATUS_FAILED
-                    val downloaded = if (bytesIdx >= 0) cursor.getLong(bytesIdx) else 0L
-                    val total = if (totalIdx >= 0) cursor.getLong(totalIdx) else 0L
+                if (cursor == null) {
+                    failureMessage = "Could not check the download status."
+                    break
+                }
 
-                    if (total > 0L) {
-                        val pct = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
-                        withContext(Dispatchers.Main) { onProgress(pct) }
-                    }
+                cursor.use {
+                    if (!it.moveToFirst()) {
+                        failureMessage = "The download task could not be found."
+                        completed = true
+                    } else {
+                        val statusIndex = it.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                        val downloadedIndex = it.getColumnIndex(
+                            DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR
+                        )
+                        val totalIndex = it.getColumnIndex(
+                            DownloadManager.COLUMN_TOTAL_SIZE_BYTES
+                        )
+                        val reasonIndex = it.getColumnIndex(DownloadManager.COLUMN_REASON)
 
-                    if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                        downloading = false
-                        success = true
-                    } else if (status == DownloadManager.STATUS_FAILED) {
-                        downloading = false
-                        success = false
+                        val status = if (statusIndex >= 0) it.getInt(statusIndex)
+                            else DownloadManager.STATUS_FAILED
+                        val downloaded = if (downloadedIndex >= 0) it.getLong(downloadedIndex) else 0L
+                        val total = if (totalIndex >= 0) it.getLong(totalIndex) else 0L
+
+                        if (total > 0L) {
+                            val percent = ((downloaded * 100L) / total).toInt().coerceIn(0, 99)
+                            withContext(Dispatchers.Main) { onProgress(percent) }
+                        }
+
+                        when (status) {
+                            DownloadManager.STATUS_SUCCESSFUL -> completed = true
+                            DownloadManager.STATUS_FAILED -> {
+                                val reason = if (reasonIndex >= 0) it.getInt(reasonIndex) else -1
+                                failureMessage = "Update download failed (error $reason)."
+                                completed = true
+                            }
+                        }
                     }
                 }
-                cursor?.close()
-                if (downloading) delay(350L)
+
+                if (!completed) delay(POLL_INTERVAL_MS)
             }
 
+            val downloadSucceeded = completed && destinationFile.exists() &&
+                destinationFile.length() > 100_000L
+
             withContext(Dispatchers.Main) {
-                if (success && destFile.exists() && destFile.length() > 100_000L) {
+                if (downloadSucceeded) {
                     onProgress(100)
-                    onFinished(true, "Download complete! Launching installer...")
-                    launchApkInstaller(context, destFile)
+                    onFinished(true, "Download complete. Opening installer...")
+                    launchApkInstaller(context, destinationFile)
                 } else {
-                    onFinished(false, "Update download failed. Please check your internet.")
+                    onFinished(false, failureMessage)
                 }
             }
-        } catch (_: Exception) {
+        } catch (cancelled: CancellationException) {
+            if (downloadId != -1L) downloadManager.remove(downloadId)
+            throw cancelled
+        } catch (error: Exception) {
             withContext(Dispatchers.Main) {
-                onFinished(false, "Unable to download update.")
+                onFinished(false, error.message ?: "Unable to download the update.")
             }
         }
     }
 
     fun launchApkInstaller(context: Context, apkFile: File) {
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            Toast.makeText(context, "Update APK file is missing.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        if (!canInstallUnknownApps(context)) {
+            Toast.makeText(
+                context,
+                "Allow Rinox Player to install unknown apps, then tap Install again.",
+                Toast.LENGTH_LONG
+            ).show()
+            openInstallPermissionSettings(context)
+            return
+        }
+
         try {
             val apkUri = FileProvider.getUriForFile(
                 context,
@@ -253,13 +313,17 @@ object GitHubUpdateChecker {
                 apkFile
             )
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                setDataAndType(apkUri, APK_MIME_TYPE)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(installIntent)
         } catch (_: Exception) {
-            Toast.makeText(context, "Unable to open installer. Check Unknown Apps permission.", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                context,
+                "Unable to open the installer. Please try again.",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 }
