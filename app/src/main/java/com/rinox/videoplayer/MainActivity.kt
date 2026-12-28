@@ -41,7 +41,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
@@ -52,8 +51,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,8 +63,6 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -557,7 +552,12 @@ fun RinoxAppContent(
                 isSearchActive = false
                 searchQuery = ""
             }
-            activeScreen != 0 -> activeScreen = 0
+            activeScreen != 0 -> {
+                activeScreen = 0
+                isPrivacyUnlocked = false
+                pinInput = ""
+                pinUnlockError = null
+            }
             openedFolder != null -> openedFolder = null
         }
     }
@@ -585,7 +585,6 @@ fun RinoxAppContent(
                 fontSize = 14.sp
             )
             Spacer(modifier = Modifier.height(20.dp))
-
             Button(
                 onClick = {
                     val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -658,33 +657,12 @@ fun RinoxAppContent(
             else -> filteredFolders.isNotEmpty() && selectedFolderPaths.size == filteredFolders.size
         }
     }
-
     val selectionActions: List<SelectionBarAction> = remember(
         activeScreen, isShowingVideosList, selectedVideosList, selectedFoldersList,
-        allCurrentSelected, privateVideos, filteredVideos, filteredFolders, folders
+        privateVideos, filteredVideos, filteredFolders, folders
     ) {
-        val toggleSelectAllAction = SelectionBarAction(
-            label = if (allCurrentSelected) "Unselect" else "Select All",
-            icon = if (allCurrentSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
-            enabled = true,
-            onClick = {
-                if (activeScreen == 1) {
-                    val allPaths = privateVideos.map { it.path }.toSet()
-                    selectedVideoPaths = if (allCurrentSelected) emptySet() else allPaths
-                } else if (isShowingVideosList) {
-                    val allPaths = filteredVideos.map { it.path }.toSet()
-                    selectedVideoPaths = if (allCurrentSelected) emptySet() else allPaths
-                } else {
-                    val allPaths = filteredFolders.map { it.path }.toSet()
-                    selectedFolderPaths = if (allCurrentSelected) emptySet() else allPaths
-                }
-            }
-        )
-
         if (activeScreen == 1) {
-            val singleVid = selectedVideosList.singleOrNull()
             listOf(
-                toggleSelectAllAction,
                 SelectionBarAction(
                     label = "Play",
                     icon = Icons.Rounded.PlayArrow,
@@ -721,18 +699,6 @@ fun RinoxAppContent(
                     }
                 ),
                 SelectionBarAction(
-                    label = "Rename",
-                    icon = Icons.Rounded.Edit,
-                    enabled = singleVid != null,
-                    onClick = { if (singleVid != null) videoToRename = singleVid }
-                ),
-                SelectionBarAction(
-                    label = "Info",
-                    icon = Icons.Rounded.Info,
-                    enabled = singleVid != null,
-                    onClick = { if (singleVid != null) videoProperties = singleVid }
-                ),
-                SelectionBarAction(
                     label = "Delete",
                     icon = Icons.Rounded.Delete,
                     enabled = selectedVideosList.isNotEmpty(),
@@ -741,9 +707,7 @@ fun RinoxAppContent(
                 )
             )
         } else if (isShowingVideosList) {
-            val singleVid = selectedVideosList.singleOrNull()
             listOf(
-                toggleSelectAllAction,
                 SelectionBarAction(
                     label = "Play",
                     icon = Icons.Rounded.PlayArrow,
@@ -808,18 +772,6 @@ fun RinoxAppContent(
                     }
                 ),
                 SelectionBarAction(
-                    label = "Rename",
-                    icon = Icons.Rounded.Edit,
-                    enabled = singleVid != null,
-                    onClick = { if (singleVid != null) videoToRename = singleVid }
-                ),
-                SelectionBarAction(
-                    label = "Info",
-                    icon = Icons.Rounded.Info,
-                    enabled = singleVid != null,
-                    onClick = { if (singleVid != null) videoProperties = singleVid }
-                ),
-                SelectionBarAction(
                     label = "Delete",
                     icon = Icons.Rounded.Delete,
                     enabled = selectedVideosList.isNotEmpty(),
@@ -828,10 +780,8 @@ fun RinoxAppContent(
                 )
             )
         } else {
-            val singleFolder = selectedFoldersList.singleOrNull()
             val allFolderVideos = selectedFoldersList.flatMap { it.videos }
             listOf(
-                toggleSelectAllAction,
                 SelectionBarAction(
                     label = "Play All",
                     icon = Icons.Rounded.PlayArrow,
@@ -885,18 +835,6 @@ fun RinoxAppContent(
                     }
                 ),
                 SelectionBarAction(
-                    label = "Rename",
-                    icon = Icons.Rounded.Edit,
-                    enabled = singleFolder != null,
-                    onClick = { if (singleFolder != null) folderToRename = singleFolder }
-                ),
-                SelectionBarAction(
-                    label = "Info",
-                    icon = Icons.Rounded.Info,
-                    enabled = singleFolder != null,
-                    onClick = { if (singleFolder != null) folderProperties = singleFolder }
-                ),
-                SelectionBarAction(
                     label = "Delete",
                     icon = Icons.Rounded.Delete,
                     enabled = selectedFoldersList.isNotEmpty(),
@@ -916,28 +854,59 @@ fun RinoxAppContent(
                     .padding(horizontal = 14.dp, vertical = 10.dp)
             ) {
                 if (isSelectionMode) {
+                    val singleVid = selectedVideosList.singleOrNull()
+                    val singleFld = selectedFoldersList.singleOrNull()
+                    val canSingleAction = (activeScreen == 1 || isShowingVideosList) && singleVid != null ||
+                        (!isShowingVideosList && activeScreen != 1 && singleFld != null)
+
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(46.dp)
+                            .height(48.dp)
                             .clip(CircleShape)
                             .background(chipBg)
                             .border(1.dp, RinoxBlue.copy(alpha = 0.55f), CircleShape)
-                            .padding(horizontal = 10.dp),
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = { clearSelection() }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.Close, contentDescription = "Exit Selection", tint = textColor, modifier = Modifier.size(20.dp))
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "$totalSelectedCount Selected",
                             color = textColor,
-                            fontSize = 15.sp,
+                            fontSize = 14.5.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(
+                        if (canSingleAction) {
+                            IconButton(
+                                onClick = {
+                                    if (activeScreen == 1 || isShowingVideosList) {
+                                        if (singleVid != null) videoToRename = singleVid
+                                    } else {
+                                        if (singleFld != null) folderToRename = singleFld
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = "Rename", tint = RinoxBlue, modifier = Modifier.size(19.dp))
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (activeScreen == 1 || isShowingVideosList) {
+                                        if (singleVid != null) videoProperties = singleVid
+                                    } else {
+                                        if (singleFld != null) folderProperties = singleFld
+                                    }
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Rounded.Info, contentDescription = "Properties", tint = RinoxBlue, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                        IconButton(
                             onClick = {
                                 if (activeScreen == 1) {
                                     val allPaths = privateVideos.map { it.path }.toSet()
@@ -949,13 +918,14 @@ fun RinoxAppContent(
                                     val allPaths = filteredFolders.map { it.path }.toSet()
                                     selectedFolderPaths = if (allCurrentSelected) emptySet() else allPaths
                                 }
-                            }
+                            },
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Text(
-                                text = if (allCurrentSelected) "Unselect All" else "Select All",
-                                color = RinoxBlue,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = if (allCurrentSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
+                                contentDescription = "Select All",
+                                tint = RinoxBlue,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -1192,42 +1162,65 @@ fun RinoxAppContent(
         ) {
             if (activeScreen == 1) {
                 if (settings.privacyPin.isEmpty() && !isPrivacyUnlocked) {
+                    var setupFirstPin by remember { mutableStateOf("") }
+                    var setupConfirmPin by remember { mutableStateOf("") }
+                    var isSetupConfirm by remember { mutableStateOf(false) }
+                    var setupError by remember { mutableStateOf<String?>(null) }
+
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        PrivacyPinSetupCard(
-                            title = "Create Privacy Vault PIN",
-                            subtitle = "Set a 4-digit PIN to protect your private videos",
+                        PrivacyPinCard(
+                            title = if (isSetupConfirm) "Confirm 4-Digit PIN" else "Create Privacy PIN",
+                            subtitle = if (isSetupConfirm) "Re-enter the same 4 digits to lock your Vault"
+                            else "Set a 4-digit PIN to protect your private videos",
+                            pinValue = if (isSetupConfirm) setupConfirmPin else setupFirstPin,
+                            errorMsg = setupError,
                             isDark = isDark,
                             accentColor = RinoxBlue,
-                            onPinConfirmed = { confirmedPin ->
-                                onSettingsUpdated(settings.copy(privacyPin = confirmedPin))
-                                isPrivacyUnlocked = true
-                                Toast.makeText(context, "Privacy PIN set", Toast.LENGTH_SHORT).show()
+                            onPinChange = { digits ->
+                                setupError = null
+                                if (!isSetupConfirm) {
+                                    setupFirstPin = digits
+                                    if (digits.length == 4) {
+                                        setupConfirmPin = ""
+                                        isSetupConfirm = true
+                                    }
+                                } else {
+                                    setupConfirmPin = digits
+                                    if (digits.length == 4) {
+                                        if (digits == setupFirstPin) {
+                                            onSettingsUpdated(settings.copy(privacyPin = digits))
+                                            isPrivacyUnlocked = true
+                                            Toast.makeText(context, "Privacy PIN set", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            setupError = "PINs did not match. Try again."
+                                            setupFirstPin = ""
+                                            setupConfirmPin = ""
+                                            isSetupConfirm = false
+                                        }
+                                    }
+                                }
                             },
-                            onCancel = {
-                                activeScreen = 0
-                            }
+                            onStartOver = if (isSetupConfirm) {
+                                {
+                                    setupFirstPin = ""
+                                    setupConfirmPin = ""
+                                    setupError = null
+                                    isSetupConfirm = false
+                                }
+                            } else null,
+                            onCancel = { activeScreen = 0 }
                         )
                     }
                 } else if (!isPrivacyUnlocked) {
-                    val unlockFocusRequester = remember { FocusRequester() }
-                    LaunchedEffect(Unit) {
-                        runCatching { unlockFocusRequester.requestFocus() }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(Icons.Rounded.Lock, contentDescription = null, tint = RinoxBlue, modifier = Modifier.size(56.dp))
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text("Enter Privacy PIN", color = textColor, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = pinInput,
-                            onValueChange = { raw ->
-                                val digits = raw.filter { it.isDigit() }.take(4)
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        PrivacyPinCard(
+                            title = "Unlock Privacy Vault",
+                            subtitle = "Enter your 4-digit PIN to access private videos",
+                            pinValue = pinInput,
+                            errorMsg = pinUnlockError,
+                            isDark = isDark,
+                            accentColor = RinoxBlue,
+                            onPinChange = { digits ->
                                 pinInput = digits
                                 pinUnlockError = null
                                 if (digits.length == 4) {
@@ -1240,18 +1233,12 @@ fun RinoxAppContent(
                                     }
                                 }
                             },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            placeholder = { Text("4-digit PIN") },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(unlockFocusRequester)
+                            onCancel = {
+                                pinInput = ""
+                                pinUnlockError = null
+                                activeScreen = 0
+                            }
                         )
-                        if (pinUnlockError != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(pinUnlockError!!, color = Color(0xFFEF5350), fontSize = 12.sp)
-                        }
                     }
                 } else {
                     if (privateVideos.isEmpty()) {
@@ -1302,7 +1289,6 @@ fun RinoxAppContent(
                     }
                 }
             } else {
-
                 if (isLoading && folders.isEmpty() && allVideos.isEmpty()) {
                     CircularProgressIndicator(color = RinoxBlue, modifier = Modifier.align(Alignment.Center))
                 } else if (isShowingVideosList) {
@@ -1337,6 +1323,7 @@ fun RinoxAppContent(
                                     },
                                     onClick = { activePlaylist = filteredVideos; activeIndex = idx },
                                     onPlay = { activePlaylist = filteredVideos; activeIndex = idx },
+
                                     onRename = { videoToRename = video },
                                     onCopyTo = {
                                         scope.launch {
@@ -1419,8 +1406,8 @@ fun RinoxAppContent(
                             }
                         }
                     }
-                } else {
 
+                } else {
                     if (filteredFolders.isEmpty()) {
                         Text("No video folders found", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
                     } else {
