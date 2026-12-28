@@ -7,10 +7,6 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
-import android.graphics.SurfaceTexture
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -28,7 +24,6 @@ import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
-import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -43,7 +38,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -128,24 +122,6 @@ private enum class ActiveEdgeHud {
     NONE, VOLUME, BRIGHTNESS
 }
 
-private fun createAmoledVividPaint(): Paint {
-    val satMatrix = ColorMatrix().apply { setSaturation(1.28f) }
-    val contrast = 1.10f
-    val translate = (-0.5f * contrast + 0.5f) * 255f
-    val contrastMatrix = ColorMatrix(
-        floatArrayOf(
-            contrast, 0f, 0f, 0f, translate,
-            0f, contrast, 0f, 0f, translate,
-            0f, 0f, contrast, 0f, translate,
-            0f, 0f, 0f, 1f, 0f
-        )
-    )
-    satMatrix.postConcat(contrastMatrix)
-    return Paint().apply {
-        colorFilter = ColorMatrixColorFilter(satMatrix)
-    }
-}
-
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedVideoSurfaceLayer(
@@ -155,7 +131,6 @@ private fun IsolatedVideoSurfaceLayer(
     zoomScaleState: State<Float>,
     panXState: State<Float>,
     panYState: State<Float>,
-    vividColorEnabled: Boolean,
     isSurfaceDetachedForBg: Boolean,
     onSurfaceReady: (SurfaceView) -> Unit
 ) {
@@ -209,8 +184,6 @@ private fun IsolatedVideoSurfaceLayer(
             }
     )
 }
-
-
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedSubtitleLayer(
@@ -397,7 +370,6 @@ fun VideoPlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var lockIconVisible by remember { mutableStateOf(false) }
     var backgroundPlayEnabled by remember { mutableStateOf(playerStatePrefs.getBoolean("bg_play", false)) }
-    var vividColorEnabled by remember { mutableStateOf(playerStatePrefs.getBoolean("vivid_color", true)) }
     var nightModeEnabled by remember { mutableStateOf(playerStatePrefs.getBoolean("night_mode", false)) }
     var playerDarkMode by remember { mutableStateOf(playerStatePrefs.getBoolean("player_dark_mode", false)) }
     var shuffleEnabled by remember { mutableStateOf(playerStatePrefs.getBoolean("shuffle", false)) }
@@ -496,7 +468,7 @@ fun VideoPlayerScreen(
     LaunchedEffect(
         videoKey, aspectIndex, zoomScaleState.floatValue, panXState.floatValue, panYState.floatValue,
         subtitlesDisabled, audioDisabled, subOffsetX, subOffsetY,
-        playbackSpeed, vividColorEnabled, nightModeEnabled, playerDarkMode, backgroundPlayEnabled,
+        playbackSpeed, nightModeEnabled, playerDarkMode, backgroundPlayEnabled,
         shuffleEnabled, loopMode, seekBarFlat, showRemainingTime,
         dynamicSubSizeSp, subTextColorIndex, subBgOpacity, subEdgeStyle, subBottomPaddingFraction, subEmbeddedStylesEnabled
     ) {
@@ -511,7 +483,6 @@ fun VideoPlayerScreen(
             .putFloat("sub_ox_$videoKey", subOffsetX)
             .putFloat("sub_oy_$videoKey", subOffsetY)
             .putFloat("speed", playbackSpeed)
-            .putBoolean("vivid_color", vividColorEnabled)
             .putBoolean("night_mode", nightModeEnabled)
             .putBoolean("player_dark_mode", playerDarkMode)
             .putBoolean("bg_play", backgroundPlayEnabled)
@@ -627,9 +598,6 @@ fun VideoPlayerScreen(
         try {
             window.attributes = window.attributes.apply {
                 screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
             }
             val controller = WindowInsetsControllerCompat(window, window.decorView)
             controller.show(WindowInsetsCompat.Type.systemBars())
@@ -829,9 +797,6 @@ fun VideoPlayerScreen(
         val window = activity?.window
         if (window != null) {
             WindowCompat.setDecorFitsSystemWindows(window, false)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
-            }
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         BackgroundAudioService.activeEngineRef = engine
@@ -890,7 +855,6 @@ fun VideoPlayerScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-
     LaunchedEffect(currentVideo.path, decoderMode) {
         val savedPos = if (settings.resumePlayback) {
             context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
@@ -1049,7 +1013,6 @@ fun VideoPlayerScreen(
             zoomScaleState = zoomScaleState,
             panXState = panXState,
             panYState = panYState,
-            vividColorEnabled = vividColorEnabled,
             isSurfaceDetachedForBg = isSurfaceDetachedForBg,
             onSurfaceReady = { sv -> surfaceViewRef = sv }
         )
@@ -1214,7 +1177,6 @@ fun VideoPlayerScreen(
                             }
                         )
                     }
-
                     .pointerInput(settings.enableEdgeSwipes) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -1388,7 +1350,6 @@ fun VideoPlayerScreen(
                 )
             }
         }
-
         AnimatedVisibility(
             visible = isLocked && lockIconVisible && !isInPipMode,
             enter = fadeIn(),
@@ -1449,7 +1410,6 @@ fun VideoPlayerScreen(
                             style = TextStyle(shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), blurRadius = 8f)),
                             modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
                         )
-
                         Row(
                             modifier = Modifier
                                 .liquidGlassSurface(shape = CircleShape)
@@ -1496,7 +1456,6 @@ fun VideoPlayerScreen(
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
-
                     if (!quickRowExpanded) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
@@ -1559,7 +1518,6 @@ fun VideoPlayerScreen(
                                     onClick = { quickRowExpanded = false }
                                 )
                             }
-
                             item {
                                 MxLabeledCircleItem(
                                     icon = Icons.Rounded.DarkMode,
@@ -1568,20 +1526,6 @@ fun VideoPlayerScreen(
                                     onClick = {
                                         playerDarkMode = !playerDarkMode
                                         feedbackState.show(if (playerDarkMode) "Dark Mode ON" else "Dark Mode OFF", Icons.Rounded.DarkMode)
-                                    }
-                                )
-                            }
-                            item {
-                                MxLabeledCircleItem(
-                                    icon = Icons.Rounded.Contrast,
-                                    label = "AMOLED\nColor",
-                                    active = vividColorEnabled,
-                                    onClick = {
-                                        vividColorEnabled = !vividColorEnabled
-                                        feedbackState.show(
-                                            if (vividColorEnabled) "AMOLED Color Boost ON" else "Standard Color",
-                                            Icons.Rounded.Contrast
-                                        )
                                     }
                                 )
                             }
@@ -1620,7 +1564,6 @@ fun VideoPlayerScreen(
                                     onClick = { captureScreenshot() }
                                 )
                             }
-
                             item {
                                 MxLabeledCircleItem(
                                     icon = Icons.Rounded.Headphones,
@@ -1682,7 +1625,6 @@ fun VideoPlayerScreen(
                                     }
                                 )
                             }
-
                             item {
                                 MxLabeledCircleItem(
                                     icon = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
@@ -1739,7 +1681,6 @@ fun VideoPlayerScreen(
                     }
                 }
 
-
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1783,7 +1724,6 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-
                     IsolatedPlayerSeekBar(
                         currentPosState = currentPosState,
                         durationState = durationState,
@@ -1795,7 +1735,6 @@ fun VideoPlayerScreen(
                         },
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
-
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1849,7 +1788,6 @@ fun VideoPlayerScreen(
                                 Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                         }
-
 
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1914,8 +1852,6 @@ fun VideoPlayerScreen(
                 }
             }
         }
-
-
         AnimatedVisibility(
             visible = activeRightSheet != PlayerRightSheet.NONE && !isInPipMode,
             enter = slideInHorizontally { it } + fadeIn(),
@@ -1971,17 +1907,9 @@ fun VideoPlayerScreen(
 
                 HorizontalDivider(color = Color.White.copy(alpha = 0.14f))
 
-
                 when (activeRightSheet) {
                     PlayerRightSheet.MAIN_MENU -> {
                         Text("Display", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        PanelActionRow(Icons.Rounded.Contrast, if (vividColorEnabled) "AMOLED Color: ON" else "AMOLED Color: OFF") {
-                            vividColorEnabled = !vividColorEnabled
-                            feedbackState.show(
-                                if (vividColorEnabled) "AMOLED Color Boost ON" else "Standard Color",
-                                Icons.Rounded.Contrast
-                            )
-                        }
                         PanelActionRow(Icons.Rounded.AspectRatio, "Aspect: ${aspectModes[aspectIndex].second}") {
                             isFullDisplayOverscan = false
                             zoomScaleState.floatValue = 1f
@@ -2031,7 +1959,6 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SPEED
                         }
                     }
-
 
                     PlayerRightSheet.AUDIO -> {
                         if (audioTracks.isEmpty()) {
@@ -2111,7 +2038,6 @@ fun VideoPlayerScreen(
                         }
                     }
 
-
                     PlayerRightSheet.SPEED -> {
                         listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f).forEach { spd ->
                             SelectableOptionRow(
@@ -2161,7 +2087,6 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-
 
                     PlayerRightSheet.SUBTITLES -> {
                         subTracks.forEach { tr ->
@@ -2239,7 +2164,6 @@ fun VideoPlayerScreen(
                             ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
                         }
                     }
-
 
                     PlayerRightSheet.SUB_STYLE -> {
                         Text("Position (Left / Right / Up / Down)", color = RinoxCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -2323,7 +2247,6 @@ fun VideoPlayerScreen(
             }
         }
     }
-
 
     if (showOnlineSubDialog) {
         var searchText by remember(currentVideo.displayName) {
@@ -2421,7 +2344,6 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-
 
                     if (isSearchingOnline) {
                         Row(
@@ -2560,7 +2482,6 @@ fun VideoPlayerScreen(
         }
     }
 
-
     if (showAiTranslateDialog) {
         var targetLang by remember { mutableStateOf("bn") }
         val sourceSub = remember(activeLocalSubFile, currentVideo.path) { findMatchingExternalSubFile() }
@@ -2670,8 +2591,6 @@ fun VideoPlayerScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-
-
                         LazyColumn(
                             modifier = Modifier
                                 .weight(1f, fill = false)
@@ -2770,8 +2689,6 @@ fun VideoPlayerScreen(
             }
         }
     }
-
-
     if (showInAppSubBrowser) {
         val videoParentDir = remember(currentVideo.path, currentVideo.folderPath) {
             val fromPath = if (currentVideo.path.isNotEmpty()) File(currentVideo.path).parentFile else null
@@ -2849,7 +2766,6 @@ fun VideoPlayerScreen(
                         }
                     }
                 }
-
 
                 LazyColumn(
                     modifier = Modifier
@@ -3000,15 +2916,15 @@ fun VideoPlayerScreen(
 
 @Composable
 private fun IsolatedPlayerSeekBar(
-    currentPosState: State<Long>,
-    durationState: State<Long>,
+    currentPosState: LongState,
+    durationState: LongState,
     seekBarFlat: Boolean,
     showRemainingTime: Boolean,
     onSeek: (Long) -> Unit,
     onToggleRemaining: () -> Unit
 ) {
-    val currentPosMs = currentPosState.value
-    val durationMs = durationState.value
+    val currentPosMs = currentPosState.longValue
+    val durationMs = durationState.longValue
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(FormatUtils.formatDuration(currentPosMs), color = Color.White, fontSize = 12.sp)
         Slider(
@@ -3035,3 +2951,4 @@ private fun IsolatedPlayerSeekBar(
         )
     }
 }
+
