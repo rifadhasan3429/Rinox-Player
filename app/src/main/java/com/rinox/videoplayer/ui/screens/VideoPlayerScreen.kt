@@ -181,17 +181,12 @@ private fun IsolatedVideoSurfaceLayer(
             aspectFrame.addView(surfaceView)
             aspectFrame
         },
-        update = { aspectFrame ->
+                update = { aspectFrame ->
             aspectFrame.setAspectRatio(boundAspect)
             aspectFrame.resizeMode = boundResizeMode
             val sv = aspectFrame.getChildAt(0) as? SurfaceView
             if (sv != null) {
                 onSurfaceReady(sv)
-                if (vividColorEnabled) {
-                    sv.setLayerType(View.LAYER_TYPE_HARDWARE, vividPaint)
-                } else {
-                    sv.setLayerType(View.LAYER_TYPE_NONE, null)
-                }
                 if (boundPlayer != null && !isSurfaceDetachedForBg) {
                     if (aspectFrame.getTag(Int.MAX_VALUE) !== boundPlayer) {
                         boundPlayer.setVideoSurfaceView(sv)
