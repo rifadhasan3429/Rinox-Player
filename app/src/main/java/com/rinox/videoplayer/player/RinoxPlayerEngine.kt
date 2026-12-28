@@ -59,8 +59,8 @@ class RinoxPlayerEngine(private val context: Context) {
     }
 
     /**
-     * Recovery-only seek. Normal double-tap and seek-bar actions must continue
-     * using the player's regular PREVIOUS_SYNC seek policy.
+     * Used only after a damaged-opening playback error. This does not change
+     * the normal double-tap or seek-bar seeking path.
      */
     fun trySkipDamagedOpeningSegment(knownDurationMs: Long): Long? {
         val player = exoPlayer ?: return null
@@ -246,38 +246,43 @@ class RinoxPlayerEngine(private val context: Context) {
             override fun onPlayerError(error: PlaybackException) {
                 if (openingRecoveryInProgress) openingRecoveryInProgress = false
 
-                val curPos = player.currentPosition.coerceAtLeast(0L)
-                val effectiveDur = if (player.duration > 0L) player.duration else knownDurationMs
-                val isOpeningCorruptCandidate = curPos < 15_000L &&
-                    effectiveDur > 20_000L && (
+                val currentPositionMs = player.currentPosition.coerceAtLeast(0L)
+                val durationMs = if (player.duration > 0L) player.duration else knownDurationMs
+                val openingError = currentPositionMs < 15_000L &&
+                    durationMs > 20_000L && (
                         error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
                     )
 
-                if (isOpeningCorruptCandidate) {
-                    val jumpedTo = trySkipDamagedOpeningSegment(effectiveDur)
-                    if (jumpedTo != null) {
-                        onDamagedOpeningSkipped(jumpedTo)
+                if (openingError) {
+                    val recoveredPositionMs = trySkipDamagedOpeningSegment(durationMs)
+                    if (recoveredPositionMs != null) {
+                        onDamagedOpeningSkipped(recoveredPositionMs)
                         return
                     }
                 }
 
-                val isIoError = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                val isIoError =
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
 
                 if (isIoError && ioRecoveryAttempts < 3) {
-                    ioRecoveryAttempts += 1
-                    onIoGlitchRecover(curPos)
+                    ioRecoveryAttempts++
+                    onIoGlitchRecover(currentPositionMs)
                     return
                 }
 
-                val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                val isDecoderError =
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+
                 if (isDecoderError && activeDecoderMode == "HW") {
                     onErrorFallback("HW+")
                     return
@@ -287,9 +292,7 @@ class RinoxPlayerEngine(private val context: Context) {
                     return
                 }
 
-                onFatalError(
-                    "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
-                )
+                onFatalError(buildFriendlyCodecError(error, player.videoFormat, player.audioFormat))
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -459,8 +462,4 @@ class RinoxPlayerEngine(private val context: Context) {
     fun getSubtitleTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_TEXT)
 
     fun getTracks(trackType: @C.TrackType Int): List<TrackInfoItem> {
-        val player = exoPlayer ?: return emptyList()
-        val result = mutableListOf<TrackInfoItem>()
-        player.currentTracks.groups.forEachIndexed { gIdx, group ->
-            if (group.type == trackType) {
-                for (tIdx in 0 until gro
+        val player = exoPlayer ?: retur
