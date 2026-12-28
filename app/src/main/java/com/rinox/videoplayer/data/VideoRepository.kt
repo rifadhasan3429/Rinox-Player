@@ -13,12 +13,24 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+
+data class BatchOperationResult(
+    val succeededCount: Int,
+    val failedCount: Int,
+    val cancelled: Boolean = false
+) {
+    val totalAttempted: Int get() = succeededCount + failedCount
+    val isFullSuccess: Boolean get() = !cancelled && failedCount == 0 && succeededCount > 0
+}
+
 class VideoRepository(private val context: Context) {
 
     private val privateDir: File by lazy {
@@ -47,7 +59,8 @@ class VideoRepository(private val context: Context) {
             false
         }
     }
-        suspend fun loadCachedMedia(
+
+    suspend fun loadCachedMedia(
         settingsManager: SettingsManager,
         sortOption: SortOption,
         sortDirection: SortDirection
@@ -61,7 +74,6 @@ class VideoRepository(private val context: Context) {
             val positionPrefs = context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
             val allPositions = positionPrefs.all
             val cachedVideos = ArrayList<VideoItem>(arr.length())
-
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
                 val path = obj.optString("path", "")
@@ -143,7 +155,7 @@ class VideoRepository(private val context: Context) {
             cacheFile.writeText(arr.toString())
         } catch (_: Exception) {}
     }
-        private fun extractAccurateFps(path: String, sizeBytes: Long, dateAddedSec: Long, mediaStoreFps: Float, skipHeavyRetriever: Boolean): Double? {
+    private fun extractAccurateFps(path: String, sizeBytes: Long, dateAddedSec: Long, mediaStoreFps: Float, skipHeavyRetriever: Boolean): Double? {
         if (mediaStoreFps > 0f && mediaStoreFps <= 240f) {
             return mediaStoreFps.toDouble()
         }
@@ -200,8 +212,9 @@ class VideoRepository(private val context: Context) {
 
         fpsCachePrefs.edit().putFloat(cacheKey, detected?.toFloat() ?: -1f).apply()
         return detected
-        }
-            suspend fun loadAllMedia(
+    }
+
+    suspend fun loadAllMedia(
         settings: AppSettings,
         settingsManager: SettingsManager,
         viewMode: BrowserViewMode = BrowserViewMode.ALL_FOLDERS,
@@ -219,7 +232,6 @@ class VideoRepository(private val context: Context) {
         } else {
             MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         }
-
         val projection = mutableListOf(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.TITLE,
@@ -313,7 +325,6 @@ class VideoRepository(private val context: Context) {
                 }
             }
         } catch (_: Exception) {}
-
         saveMediaCache(allVideos)
 
         val sortedVideos = sortVideos(allVideos, sortOption, sortDirection)
@@ -332,8 +343,9 @@ class VideoRepository(private val context: Context) {
 
         val sortedFolders = sortFolders(rawFolders, sortOption, sortDirection)
         Pair(sortedFolders, sortedVideos)
-            }
-                fun sortVideos(
+    }
+
+    fun sortVideos(
         videos: List<VideoItem>,
         option: SortOption,
         direction: SortDirection
@@ -409,7 +421,7 @@ class VideoRepository(private val context: Context) {
         }
         return len1.compareTo(len2)
     }
-        suspend fun getAvailableTargetFolders(existingFolders: List<VideoFolder>): List<File> = withContext(Dispatchers.IO) {
+    suspend fun getAvailableTargetFolders(existingFolders: List<VideoFolder>): List<File> = withContext(Dispatchers.IO) {
         val folderSet = linkedSetOf<String>()
         val rootDir = Environment.getExternalStorageDirectory()
         listOf("Movies", "Download", "DCIM", "Video", "Videos").forEach { sub ->
@@ -483,7 +495,8 @@ class VideoRepository(private val context: Context) {
             false
         }
     }
-        suspend fun moveVideoToFolder(video: VideoItem, targetFolder: File): Boolean = withContext(Dispatchers.IO) {
+
+    suspend fun moveVideoToFolder(video: VideoItem, targetFolder: File): Boolean = withContext(Dispatchers.IO) {
         try {
             val srcFile = File(video.path)
             if (!srcFile.exists()) return@withContext false
@@ -528,7 +541,6 @@ class VideoRepository(private val context: Context) {
             false
         }
     }
-
     suspend fun deleteVideo(video: VideoItem): Boolean = withContext(Dispatchers.IO) {
         try {
             val file = File(video.path)
@@ -552,180 +564,91 @@ class VideoRepository(private val context: Context) {
         }
         remaining
     }
-        suspend fun renameFolder(folder: VideoFolder, newFolderName: String): Boolean = withContext(Dispatchers.IO) {
-        val cleanName = newFolderName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
-        if (cleanName.isEmpty()) return@withContext false
-        val oldDir = File(folder.path)
-        if (!oldDir.exists() || !oldDir.isDirectory) return@withContext false
-        val newDir = File(oldDir.parentFile, cleanName)
-        if (newDir.exists()) return@withContext false
 
-        try {
-            if (oldDir.renameTo(newDir)) {
-                val pathsToScan = mutableListOf(oldDir.absolutePath, newDir.absolutePath)
-                folder.videos.forEach { vid ->
-                    val oldVidFile = File(vid.path)
-                    val newVidFile = File(newDir, oldVidFile.name)
-                    pathsToScan.add(vid.path)
-                    pathsToScan.add(newVidFile.absolutePath)
-                    try {
-                        val values = ContentValues().apply {
-                            put(MediaStore.Video.Media.DATA, newVidFile.absolutePath)
-                        }
-                        context.contentResolver.update(vid.uri, values, null, null)
-                    } catch (_: Exception) {}
-                }
-                MediaScannerConnection.scanFile(context, pathsToScan.toTypedArray(), null, null)
-                return@withContext true
-            }
-        } catch (_: Exception) {}
-        false
-    }
-
-    suspend fun copyFolderTo(folder: VideoFolder, targetParentDir: File): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val destFolder = File(targetParentDir, folder.name)
-            if (!destFolder.exists()) destFolder.mkdirs()
-            var allOk = true
-            folder.videos.forEach { vid ->
-                if (!copyVideoToFolder(vid, destFolder)) allOk = false
-            }
-            allOk
-        } catch (_: Exception) {
-            false
+    suspend fun copyMultipleVideos(
+        videos: List<VideoItem>,
+        targetFolder: File,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchOperationResult = withContext(Dispatchers.IO) {
+        var ok = 0
+        var fail = 0
+        videos.forEachIndexed { idx, vid ->
+            currentCoroutineContext().ensureActive()
+            if (copyVideoToFolder(vid, targetFolder)) ok++ else fail++
+            withContext(Dispatchers.Main) { onProgress(idx + 1, videos.size) }
         }
+        BatchOperationResult(succeededCount = ok, failedCount = fail)
     }
 
-    suspend fun moveFolderTo(folder: VideoFolder, targetParentDir: File): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val srcDir = File(folder.path)
-            if (srcDir.parentFile?.absolutePath == targetParentDir.absolutePath) return@withContext false
-            val destFolder = File(targetParentDir, folder.name)
-            if (!destFolder.exists()) destFolder.mkdirs()
-            var allOk = true
-            folder.videos.forEach { vid ->
-                if (!moveVideoToFolder(vid, destFolder)) allOk = false
-            }
-            if (srcDir.listFiles()?.isEmpty() == true) {
-                srcDir.delete()
-            }
-            allOk
-        } catch (_: Exception) {
-            false
+    suspend fun moveMultipleVideos(
+        videos: List<VideoItem>,
+        targetFolder: File,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchOperationResult = withContext(Dispatchers.IO) {
+        var ok = 0
+        var fail = 0
+        videos.forEachIndexed { idx, vid ->
+            currentCoroutineContext().ensureActive()
+            if (moveVideoToFolder(vid, targetFolder)) ok++ else fail++
+            withContext(Dispatchers.Main) { onProgress(idx + 1, videos.size) }
         }
+        BatchOperationResult(succeededCount = ok, failedCount = fail)
     }
 
-    suspend fun deleteFolder(folder: VideoFolder): Boolean = withContext(Dispatchers.IO) {
-        try {
-            var allOk = true
-            folder.videos.forEach { vid ->
-                if (!deleteVideo(vid)) allOk = false
-            }
-            val dir = File(folder.path)
-            if (dir.exists() && (dir.listFiles()?.isEmpty() == true)) {
-                dir.delete()
-            }
-            allOk
-        } catch (_: Exception) {
-            false
+    suspend fun moveMultipleToPrivateVault(
+        videos: List<VideoItem>,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchOperationResult = withContext(Dispatchers.IO) {
+        var ok = 0
+        var fail = 0
+        videos.forEachIndexed { idx, vid ->
+            currentCoroutineContext().ensureActive()
+            if (moveToPrivateVault(vid)) ok++ else fail++
+            withContext(Dispatchers.Main) { onProgress(idx + 1, videos.size) }
         }
+        BatchOperationResult(succeededCount = ok, failedCount = fail)
     }
 
-    suspend fun moveToPrivateVault(video: VideoItem): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val srcFile = File(video.path)
-            if (!srcFile.exists()) return@withContext false
-
-            val safeName = "${System.currentTimeMillis()}_${srcFile.name}"
-            val destFile = File(privateDir, safeName)
-
-            FileInputStream(srcFile).use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output, bufferSize = 65536)
-                }
-            }
-
-            if (destFile.exists() && destFile.length() == srcFile.length()) {
-                val metaFile = File(privateDir, "$safeName.meta")
-                metaFile.writeText("${video.path}\n${video.displayName}\n${video.durationMs}\n${video.width}\n${video.height}")
-
-                srcFile.delete()
-                try {
-                    context.contentResolver.delete(video.uri, null, null)
-                } catch (_: Exception) {}
-                MediaScannerConnection.scanFile(context, arrayOf(video.path), null, null)
-                return@withContext true
-            }
-        } catch (_: Exception) {}
-        false
-    }
-
-    suspend fun loadPrivateVideos(): List<VideoItem> = withContext(Dispatchers.IO) {
-        val list = mutableListOf<VideoItem>()
-        val files = privateDir.listFiles() ?: return@withContext emptyList()
-        files.filter { !it.name.endsWith(".meta") && it.isFile }.forEachIndexed { idx, file ->
-            val metaFile = File(privateDir, "${file.name}.meta")
-            val metaLines = if (metaFile.exists()) metaFile.readLines() else emptyList()
-            val origName = metaLines.getOrNull(1) ?: file.name.substringAfter("_")
-            val dur = metaLines.getOrNull(2)?.toLongOrNull() ?: 0L
-            val w = metaLines.getOrNull(3)?.toIntOrNull() ?: 1920
-            val h = metaLines.getOrNull(4)?.toIntOrNull() ?: 1080
-
-            list.add(
-                VideoItem(
-                    id = -1000L - idx,
-                    title = origName.substringBeforeLast('.'),
-                    displayName = origName,
-                    path = file.absolutePath,
-                    uri = Uri.fromFile(file),
-                    folderName = "Privacy Vault",
-                    folderPath = privateDir.absolutePath,
-                    durationMs = dur,
-                    sizeBytes = file.length(),
-                    width = w,
-                    height = h,
-                    dateAddedSec = file.lastModified() / 1000L,
-                    mimeType = "video/mp4",
-                    isWatched = false,
-                    isPrivate = true
-                )
-            )
+    suspend fun unhideMultipleFromPrivateVault(
+        videos: List<VideoItem>,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchOperationResult = withContext(Dispatchers.IO) {
+        var ok = 0
+        var fail = 0
+        videos.forEachIndexed { idx, vid ->
+            currentCoroutineContext().ensureActive()
+            if (unhideFromPrivateVault(vid)) ok++ else fail++
+            withContext(Dispatchers.Main) { onProgress(idx + 1, videos.size) }
         }
-        list.sortedByDescending { it.dateAddedSec }
+        BatchOperationResult(succeededCount = ok, failedCount = fail)
     }
 
-    suspend fun unhideFromPrivateVault(video: VideoItem): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val vaultFile = File(video.path)
-            if (!vaultFile.exists()) return@withContext false
-
-            val metaFile = File(privateDir, "${vaultFile.name}.meta")
-            val metaLines = if (metaFile.exists()) metaFile.readLines() else emptyList()
-            val origPath = metaLines.getOrNull(0)
-
-            val destFile = if (!origPath.isNullOrEmpty()) {
-                val target = File(origPath)
-                target.parentFile?.mkdirs()
-                if (target.exists()) File(target.parentFile, "Restored_${target.name}") else target
-            } else {
-                val moviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
-                moviesDir.mkdirs()
-                File(moviesDir, video.displayName)
-            }
-
-            FileInputStream(vaultFile).use { input ->
-                FileOutputStream(destFile).use { output ->
-                    input.copyTo(output, bufferSize = 65536)
-                }
-            }
-
-            if (destFile.exists()) {
-                vaultFile.delete()
-                if (metaFile.exists()) metaFile.delete()
-                MediaScannerConnection.scanFile(context, arrayOf(destFile.absolutePath), null, null)
-                return@withContext true
-            }
-        } catch (_: Exception) {}
-        false
+    suspend fun copyMultipleFolders(
+        folders: List<VideoFolder>,
+        targetParentDir: File,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchOperationResult = withContext(Dispatchers.IO) {
+        var ok = 0
+        var fail = 0
+        folders.forEachIndexed { idx, fld ->
+            currentCoroutineContext().ensureActive()
+            if (copyFolderTo(fld, targetParentDir)) ok++ else fail++
+            withContext(Dispatchers.Main) { onProgress(idx + 1, folders.size) }
+        }
+        BatchOperationResult(succeededCount = ok, failedCount = fail)
     }
-}
+
+    suspend fun moveMultipleFolders(
+        folders: List<VideoFolder>,
+        targetParentDir: File,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
+    ): BatchOperationResult = withContext(Dispatchers.IO) {
+        var ok = 0
+        var fail = 0
+        folders.forEachIndexed { idx, fld ->
+            currentCoroutineContext().ensureActive()
+            if (moveFolderTo(fld, targetParentDir)) ok++ else fail++
+            withContext(Dispatchers.Main) { onProgress(idx + 1, folders.size) }
+        }
+        BatchOperationResult(succeededCount = ok, failedCount = fail)
+    }
