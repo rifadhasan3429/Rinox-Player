@@ -113,16 +113,18 @@ class MainActivity : ComponentActivity() {
 
             val isDark = settings.isDarkTheme
             val accentColor = AccentPalette.getOrElse(settings.accentIndex) { RinoxBlue }
-
+            
             SideEffect {
                 val window = (view.context as? Activity)?.window
                 if (window != null) {
-                    window.statusBarColor = android.graphics.Color.TRANSPARENT
+                    WindowCompat.setDecorFitsSystemWindows(window, true)
+                    window.statusBarColor = if (isDark) android.graphics.Color.parseColor("#0A0D12") else android.graphics.Color.parseColor("#F6F8FB")
                     WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
                 }
             }
+            
 
-            RinoxPlayerTheme(darkTheme = isDark, accentColor = accentColor) {
+          RinoxPlayerTheme(darkTheme = isDark, accentColor = accentColor) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = if (isDark) DarkBg else LightBg
