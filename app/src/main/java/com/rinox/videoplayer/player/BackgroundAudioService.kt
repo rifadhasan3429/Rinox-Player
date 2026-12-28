@@ -10,10 +10,17 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaStyleNotificationHelper
 import com.rinox.videoplayer.MainActivity
 import com.rinox.videoplayer.R
 
+@OptIn(UnstableApi::class)
 class BackgroundAudioService : Service() {
 
     companion object {
@@ -24,48 +31,106 @@ class BackgroundAudioService : Service() {
         const val ACTION_STOP = "com.rinox.videoplayer.ACTION_BG_STOP"
         const val EXTRA_TITLE = "extra_video_title"
 
+        @Volatile
         var activeEngineRef: RinoxPlayerEngine? = null
+
+        @Volatile
         var onServiceStopPlayback: (() -> Unit)? = null
 
-        fun start(context: Context, title: String) {
-            val intent = Intent(context, BackgroundAudioService::class.java).apply {
-                action = ACTION_START
-                putExtra(EXTRA_TITLE, title)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+        @Volatile
+        var isServiceRunning: Boolean = false
+
+        fun start(context: Context, title: String): Boolean {
+            return try {
+                val intent = Intent(context, BackgroundAudioService::class.java).apply {
+                    action = ACTION_START
+                    putExtra(EXTRA_TITLE, title)
+                }
+                ContextCompat.startForegroundService(context, intent)
+                true
+            } catch (_: Exception) {
+                false
             }
         }
 
         fun stop(context: Context) {
             try {
+                isServiceRunning = false
                 context.stopService(Intent(context, BackgroundAudioService::class.java))
             } catch (_: Exception) {}
         }
     }
 
     private var currentTitle: String = "Rinox Background Audio"
+    private var mediaSession: MediaSession? = null
+    private var boundPlayer: Player? = null
 
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isServiceRunning) {
+                updateNotification(isPlaying)
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED && isServiceRunning) {
+                updateNotification(false)
+            }
+        }
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        attachPlayerAndSession()
     }
+
+    private fun attachPlayerAndSession() {
+        val player = activeEngineRef?.exoPlayer ?: return
+        if (boundPlayer === player && mediaSession != null) return
+        detachPlayerAndSession()
+        boundPlayer = player
+        player.addListener(playerListener)
+        try {
+            mediaSession = MediaSession.Builder(this, player)
+                .setId("RinoxBgAudioSession")
+                .build()
+        } catch (_: Exception) {
+            mediaSession = null
+        }
+    }
+
+    private fun detachPlayerAndSession() {
+        try {
+            boundPlayer?.removeListener(playerListener)
+        } catch (_: Exception) {}
+        boundPlayer = null
+        try {
+            mediaSession?.release()
+        } catch (_: Exception) {}
+        mediaSession = null
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        attachPlayerAndSession()
         when (intent?.action) {
             ACTION_TOGGLE_PLAY -> {
                 val player = activeEngineRef?.exoPlayer
                 if (player != null) {
-                    if (player.isPlaying) player.pause() else player.play()
+                    if (player.isPlaying) {
+                        player.pause()
+                    } else {
+                        player.playWhenReady = true
+                        player.play()
+                    }
                     updateNotification(player.isPlaying)
                 }
             }
             ACTION_STOP -> {
                 activeEngineRef?.exoPlayer?.pause()
                 onServiceStopPlayback?.invoke()
+                isServiceRunning = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -74,25 +139,31 @@ class BackgroundAudioService : Service() {
                 if (!incomingTitle.isNullOrBlank()) {
                     currentTitle = incomingTitle
                 }
-                val isPlaying = activeEngineRef?.exoPlayer?.isPlaying ?: true
+                val isPlaying = activeEngineRef?.exoPlayer?.let { it.isPlaying || it.playWhenReady } ?: true
                 val notification = buildNotification(isPlaying)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                    isServiceRunning = true
+                } catch (_: Exception) {
+                    isServiceRunning = false
                 }
             }
         }
         return START_NOT_STICKY
     }
-
     private fun updateNotification(isPlaying: Boolean) {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIFICATION_ID, buildNotification(isPlaying))
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIFICATION_ID, buildNotification(isPlaying))
+        } catch (_: Exception) {}
     }
 
     private fun buildNotification(isPlaying: Boolean): Notification {
@@ -120,13 +191,14 @@ class BackgroundAudioService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(currentTitle)
             .setContentText(if (isPlaying) "Playing audio in background" else "Paused")
             .setContentIntent(openPending)
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(
                 if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
                 if (isPlaying) "Pause" else "Play",
@@ -137,7 +209,15 @@ class BackgroundAudioService : Service() {
                 "Stop",
                 stopPending
             )
-            .build()
+
+        mediaSession?.let { session ->
+            builder.setStyle(
+                MediaStyleNotificationHelper.MediaStyle(session)
+                    .setShowActionsInCompactView(0, 1)
+            )
+        }
+
+        return builder.build()
     }
 
     private fun createNotificationChannel() {
@@ -155,6 +235,8 @@ class BackgroundAudioService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceRunning = false
+        detachPlayerAndSession()
         super.onDestroy()
     }
 }
