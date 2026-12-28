@@ -10,6 +10,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.SurfaceTexture
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -27,6 +28,7 @@ import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.SurfaceView
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -158,56 +160,122 @@ private fun IsolatedVideoSurfaceLayer(
 ) {
     val vividPaint = remember { createAmoledVividPaint() }
 
-    AndroidView(
-        factory = { ctx ->
-            val aspectFrame = AspectRatioFrameLayout(ctx).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.Gravity.CENTER
-                )
-                setAspectRatio(boundAspect)
-                resizeMode = boundResizeMode
-            }
-            val surfaceView = SurfaceView(ctx).apply {
-                layoutParams = FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                )
-                setZOrderOnTop(false)
-                setZOrderMediaOverlay(false)
-            }
-            onSurfaceReady(surfaceView)
-            aspectFrame.addView(surfaceView)
-            aspectFrame
-        },
-                update = { aspectFrame ->
-            aspectFrame.setAspectRatio(boundAspect)
-            aspectFrame.resizeMode = boundResizeMode
-            val sv = aspectFrame.getChildAt(0) as? SurfaceView
-            if (sv != null) {
-                onSurfaceReady(sv)
-                if (boundPlayer != null && !isSurfaceDetachedForBg) {
-                    if (aspectFrame.getTag(Int.MAX_VALUE) !== boundPlayer) {
-                        boundPlayer.setVideoSurfaceView(sv)
-                        aspectFrame.setTag(Int.MAX_VALUE, boundPlayer)
-                    }
-                } else if (isSurfaceDetachedForBg) {
-                    aspectFrame.setTag(Int.MAX_VALUE, null)
+    if (vividColorEnabled) {
+        AndroidView(
+            factory = { ctx ->
+                val aspectFrame = AspectRatioFrameLayout(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.Gravity.CENTER
+                    )
+                    setAspectRatio(boundAspect)
+                    resizeMode = boundResizeMode
                 }
-            }
-        },
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val s = zoomScaleState.value
-                scaleX = s
-                scaleY = s
-                translationX = panXState.value
-                translationY = panYState.value
-            }
-    )
+                val textureView = TextureView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    isOpaque = true
+                    setLayerType(View.LAYER_TYPE_HARDWARE, vividPaint)
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            if (!isSurfaceDetachedForBg) {
+                                boundPlayer?.setVideoTextureView(this@apply)
+                            }
+                        }
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            boundPlayer?.clearVideoTextureView(this@apply)
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                }
+                aspectFrame.addView(textureView)
+                aspectFrame
+            },
+
+            update = { aspectFrame ->
+                aspectFrame.setAspectRatio(boundAspect)
+                aspectFrame.resizeMode = boundResizeMode
+                val tv = aspectFrame.getChildAt(0) as? TextureView
+                if (tv != null) {
+                    tv.setLayerType(View.LAYER_TYPE_HARDWARE, vividPaint)
+                    if (boundPlayer != null && !isSurfaceDetachedForBg) {
+                        if (aspectFrame.getTag(Int.MAX_VALUE) !== boundPlayer) {
+                            boundPlayer.setVideoTextureView(tv)
+                            aspectFrame.setTag(Int.MAX_VALUE, boundPlayer)
+                        }
+                    } else if (isSurfaceDetachedForBg) {
+                        aspectFrame.setTag(Int.MAX_VALUE, null)
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val s = zoomScaleState.value
+                    scaleX = s
+                    scaleY = s
+                    translationX = panXState.value
+                    translationY = panYState.value
+                }
+        )
+    } else {
+        AndroidView(
+            factory = { ctx ->
+                val aspectFrame = AspectRatioFrameLayout(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.Gravity.CENTER
+                    )
+                    setAspectRatio(boundAspect)
+                    resizeMode = boundResizeMode
+                }
+                val surfaceView = SurfaceView(ctx).apply {
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setZOrderOnTop(false)
+                    setZOrderMediaOverlay(false)
+                }
+                onSurfaceReady(surfaceView)
+                aspectFrame.addView(surfaceView)
+                aspectFrame
+            },
+            update = { aspectFrame ->
+                aspectFrame.setAspectRatio(boundAspect)
+                aspectFrame.resizeMode = boundResizeMode
+                val sv = aspectFrame.getChildAt(0) as? SurfaceView
+                if (sv != null) {
+                    onSurfaceReady(sv)
+                    if (boundPlayer != null && !isSurfaceDetachedForBg) {
+                        if (aspectFrame.getTag(Int.MAX_VALUE) !== boundPlayer) {
+                            boundPlayer.setVideoSurfaceView(sv)
+                            aspectFrame.setTag(Int.MAX_VALUE, boundPlayer)
+                        }
+                    } else if (isSurfaceDetachedForBg) {
+                        aspectFrame.setTag(Int.MAX_VALUE, null)
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val s = zoomScaleState.value
+                    scaleX = s
+                    scaleY = s
+                    translationX = panXState.value
+                    translationY = panYState.value
+                }
+        )
+    }
 }
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedSubtitleLayer(
