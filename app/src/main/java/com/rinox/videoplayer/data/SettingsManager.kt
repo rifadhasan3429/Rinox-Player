@@ -61,6 +61,17 @@ class SettingsManager(context: Context) {
             apply()
         }
     }
+
+    fun isValidPrivacyPin(pin: String): Boolean {
+        return pin.length == 4 && pin.all { it.isDigit() }
+    }
+
+    fun savePrivacyPin(pin: String): Boolean {
+        if (!isValidPrivacyPin(pin)) return false
+        prefs.edit().putString("privacyPin", pin).apply()
+        return true
+    }
+
     fun getSavedPlayerBrightness(): Float {
         return prefs.getFloat("player_brightness_pct", -1f)
     }
@@ -68,7 +79,6 @@ class SettingsManager(context: Context) {
     fun savePlayerBrightness(percent: Float) {
         prefs.edit().putFloat("player_brightness_pct", percent.coerceIn(1f, 100f)).apply()
     }
-
     fun saveBrowserViewAndSort(viewModeName: String, sortOptionName: String, sortDirName: String) {
         prefs.edit().apply {
             putString("browser_view_mode", viewModeName)
@@ -122,6 +132,21 @@ class SettingsManager(context: Context) {
         val current = getExcludedFolders().toMutableSet()
         if (current.contains(folderPath)) current.remove(folderPath) else current.add(folderPath)
         prefs.edit().putStringSet("excluded_folders", current).apply()
+    }
+
+    fun hideFoldersBatch(folderPaths: Collection<String>): Int {
+        if (folderPaths.isEmpty()) return 0
+        val current = getExcludedFolders().toMutableSet()
+        var added = 0
+        folderPaths.forEach { path ->
+            if (path.isNotBlank() && current.add(path)) {
+                added++
+            }
+        }
+        if (added > 0) {
+            prefs.edit().putStringSet("excluded_folders", current).apply()
+        }
+        return added
     }
 
     fun clearExcludedFolders() {
