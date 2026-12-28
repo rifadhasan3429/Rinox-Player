@@ -213,24 +213,6 @@ class RinoxPlayerEngine(private val context: Context) {
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
-        }
-        trackSelector = selector
-
-        val audioAttrs = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
-
-        val player = ExoPlayer.Builder(context, renderersFactory)
-            .setTrackSelector(selector)
-            .setLoadControl(loadControl)
-            .setAudioAttributes(audioAttrs, true)
-            .setHandleAudioBecomingNoisy(pauseOnHeadphoneUnplug)
-            .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-            .setSeekParameters(SeekParameters.PREVIOUS_SYNC)
-            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
-            .build()
-
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 val curPos = player.currentPosition.coerceAtLeast(0L)
