@@ -1315,7 +1315,7 @@ fun VideoPlayerScreen(
                                 }
                             },
                             onDoubleTap = { offset ->
-                                if (isLocked) return@detectDoubleTap
+                                if (isLocked) return@onDoubleTap
                                 val widthPx = size.width.toFloat().coerceAtLeast(1f)
                                 val isRightSide = offset.x > widthPx / 2f
                                 val step = if (isRightSide) settings.seekStepSeconds else -settings.seekStepSeconds
@@ -1513,12 +1513,12 @@ fun VideoPlayerScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Spacer(modifier = Modifier.height(2.dp))
-                        TopStatusTelemetryPill(
+                            TopStatusTelemetryPill(
                             liveFps = liveFps,
-                            showClock = settings.showPlayerClock,
-                            showBattery = settings.showPlayerBattery,
-                            showFps = settings.showPlayerFps
-                        )
+                            showClock = playerStatePrefs.getBoolean("show_clock", true),
+                            showBattery = playerStatePrefs.getBoolean("show_battery", true),
+                            showFps = playerStatePrefs.getBoolean("show_fps", true)
+                        )                         
                     }
                     Spacer(modifier = Modifier.width(8.dp))
 
