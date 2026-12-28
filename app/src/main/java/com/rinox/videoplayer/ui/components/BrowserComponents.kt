@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.util.Size
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -11,12 +12,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
@@ -25,7 +28,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
@@ -33,9 +39,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,6 +65,7 @@ private object BrowserListTypography {
     val videoMeta = 10.5.sp
     val videoPath = 9.5.sp
 }
+
 @Composable
 fun CustomFolderVectorIcon(
     folderName: String,
@@ -137,6 +148,7 @@ fun CustomFolderVectorIcon(
         }
     }
 }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FolderCardItem(
@@ -157,6 +169,7 @@ fun FolderCardItem(
     onProperties: () -> Unit,
     onDeleteFolder: () -> Unit
 ) {
+
     var menuExpanded by remember { mutableStateOf(false) }
     val titleColor = if (isDark) Color.White else Color(0xFF111318)
     val subColor = if (isDark) Color(0xFF9AA3B2) else Color(0xFF5A6270)
@@ -272,6 +285,7 @@ fun FolderCardItem(
         }
     }
 }
+
 @Composable
 fun VideoThumbnailBox(
     video: VideoItem,
@@ -374,6 +388,7 @@ fun VideoThumbnailBox(
         }
     }
 }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideoCardItem(
@@ -523,9 +538,7 @@ fun VideoCardItem(
                 showNewTag = fields.showNewTag,
                 modifier = Modifier.size(width = 96.dp, height = 56.dp)
             )
-
             Spacer(modifier = Modifier.width(12.dp))
-
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = video.displayName,
@@ -556,7 +569,6 @@ fun VideoCardItem(
                     )
                 }
             }
-
             if (isSelectionMode) {
                 Checkbox(
                     checked = isSelected,
@@ -589,6 +601,7 @@ fun VideoCardItem(
         }
     }
 }
+
 @Composable
 private fun VideoOptionsDropdown(
     expanded: Boolean,
@@ -672,6 +685,7 @@ private fun VideoOptionsDropdown(
         )
     }
 }
+
 @Composable
 fun ViewAndSortDialog(
     currentViewMode: BrowserViewMode,
@@ -727,7 +741,6 @@ fun ViewAndSortDialog(
                         )
                     }
                 }
-
                 Text("Layout", color = subColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     BrowserLayoutMode.entries.forEach { layout ->
@@ -752,127 +765,7 @@ fun ViewAndSortDialog(
                         )
                     }
                 }
-                Text("Sort by", color = subColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.height(175.dp)
-                ) {
-                    items(SortOption.entries.size) { idx ->
-                        val opt = SortOption.entries[idx]
-                        val active = selectedSort == opt
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (active) accentColor.copy(alpha = 0.2f) else itemBg)
-                                .clickable { selectedSort = opt }
-                                .padding(horizontal = 8.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = if (active) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
-                                contentDescription = null,
-                                tint = if (active) accentColor else Color.Gray,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = opt.label,
-                                color = if (active) accentColor else titleColor,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    SortDirection.entries.forEach { dir ->
-                        val active = selectedDir == dir
-                        OutlinedButton(
-                            onClick = { selectedDir = dir },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (active) accentColor.copy(alpha = 0.18f) else Color.Transparent,
-                                contentColor = if (active) accentColor else subColor
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                if (dir == SortDirection.ASCENDING) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (dir == SortDirection.ASCENDING) "A to Z / Min" else "Z to A / Max", fontSize = 11.sp)
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(itemBg)
-                        .clickable { fieldsExpanded = !fieldsExpanded }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Fields (Card Badges)", color = titleColor, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                    Icon(
-                        if (fieldsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = subColor
-                    )
-                }
-
-                if (fieldsExpanded) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FieldToggleRow("Resolution (1080p/4K)", fields.showResolution, titleColor) { fields = fields.copy(showResolution = it) }
-                        FieldToggleRow("File Size", fields.showSize, titleColor) { fields = fields.copy(showSize = it) }
-                        FieldToggleRow("Frame Rate (FPS)", fields.showFps, titleColor) { fields = fields.copy(showFps = it) }
-                        FieldToggleRow("File Extension (MKV/MP4)", fields.showExtension, titleColor) { fields = fields.copy(showExtension = it) }
-                        FieldToggleRow("Folder Path", fields.showPath, titleColor) { fields = fields.copy(showPath = it) }
-                        FieldToggleRow("NEW Badge", fields.showNewTag, titleColor) { fields = fields.copy(showNewTag = it) }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                onApply(selectedView, selectedLayout, selectedSort, selectedDir, fields)
-                onDismiss()
-            }) {
-                Text("Done", color = accentColor, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color.Gray)
-            }
-        }
-    )
-}
-
-@Composable
-private fun FieldToggleRow(label: String, checked: Boolean, textColor: Color, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Checkbox(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.size(24.dp)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(label, color = textColor, fontSize = 13.sp)
-    }
-}
 @Composable
 fun TargetFolderPickerDialog(
     title: String,
@@ -1034,3 +927,196 @@ fun PropertiesInfoDialog(
         }
     )
 }
+
+data class SelectionBarAction(
+    val label: String,
+    val icon: ImageVector,
+    val enabled: Boolean = true,
+    val isDestructive: Boolean = false,
+    val onClick: () -> Unit
+)
+
+@Composable
+fun MultiSelectionActionBar(
+    actions: List<SelectionBarAction>,
+    isDark: Boolean,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val barBg = if (isDark) Color(0xE6141923) else Color(0xF5FFFFFF)
+    val borderCol = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)
+    val labelCol = if (isDark) Color.White else Color(0xFF111318)
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = barBg,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, borderCol)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            actions.forEach { item ->
+                val tint = when {
+                    !item.enabled -> Color.Gray.copy(alpha = 0.45f)
+                    item.isDestructive -> Color(0xFFEF5350)
+                    else -> accentColor
+                }
+                val textTint = when {
+                    !item.enabled -> Color.Gray.copy(alpha = 0.55f)
+                    item.isDestructive -> Color(0xFFEF5350)
+                    else -> labelCol
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .widthIn(min = 60.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .alpha(if (item.enabled) 1f else 0.55f)
+                        .clickable(enabled = item.enabled) { item.onClick() }
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.label,
+                        tint = tint,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = item.label,
+                        color = textTint,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PrivacyPinSetupCard(
+    title: String,
+    subtitle: String,
+    isDark: Boolean,
+    accentColor: Color,
+    onPinConfirmed: (String) -> Unit,
+    onCancel: (() -> Unit)? = null
+) {
+    var firstPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var isConfirmStep by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    val focusRequester = remember { FocusRequester() }
+    val textColor = if (isDark) Color.White else Color(0xFF111318)
+
+    LaunchedEffect(isConfirmStep) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(Icons.Rounded.Lock, contentDescription = null, tint = accentColor, modifier = Modifier.size(56.dp))
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = if (isConfirmStep) "Confirm 4-Digit PIN" else title,
+            color = textColor,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (isConfirmStep) "Re-enter the same 4-digit PIN to confirm" else subtitle,
+            color = Color.Gray,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        OutlinedTextField(
+            value = if (isConfirmStep) confirmPin else firstPin,
+            onValueChange = { raw ->
+                val digits = raw.filter { it.isDigit() }.take(4)
+                errorMsg = null
+                if (!isConfirmStep) {
+                    firstPin = digits
+                    if (digits.length == 4) {
+                        confirmPin = ""
+                        isConfirmStep = true
+                    }
+                } else {
+                    confirmPin = digits
+                    if (digits.length == 4) {
+                        if (digits == firstPin) {
+                            val validPin = digits
+                            firstPin = ""
+                            confirmPin = ""
+                            isConfirmStep = false
+                            onPinConfirmed(validPin)
+                        } else {
+                            errorMsg = "PINs did not match. Please try again."
+                            confirmPin = ""
+                            firstPin = ""
+                            isConfirmStep = false
+                        }
+                    }
+                }
+            },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+            placeholder = { Text(if (isConfirmStep) "Re-enter 4 digits" else "Enter 4 digits") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+        )
+        if (errorMsg != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(text = errorMsg!!, color = Color(0xFFEF5350), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
+        if (isConfirmStep || onCancel != null) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (isConfirmStep) {
+                    TextButton(onClick = {
+                        firstPin = ""
+                        confirmPin = ""
+                        errorMsg = null
+                        isConfirmStep = false
+                    }) {
+                        Text("Start Over", color = accentColor)
+                    }
+                }
+                if (onCancel != null) {
+                    TextButton(onClick = {
+                        firstPin = ""
+                        confirmPin = ""
+                        errorMsg = null
+                        isConfirmStep = false
+                        onCancel()
+                    }) {
+                        Text("Cancel", color = Color.Gray)
+                    }
+                }
+            }
+        }
+    }
+}
+
