@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -16,11 +17,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -39,6 +44,7 @@ val AccentPalette = listOf(
     Color(0xFFFF9100),
     Color(0xFFB388FF)
 )
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -51,7 +57,10 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     var showPinDialog by remember { mutableStateOf(false) }
-    var pinInput by remember { mutableStateOf("") }
+    var pinFirstInput by remember { mutableStateOf("") }
+    var pinConfirmInput by remember { mutableStateOf("") }
+    var isPinConfirmStep by remember { mutableStateOf(false) }
+    var pinDialogError by remember { mutableStateOf<String?>(null) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
     var isDownloadingUpdate by remember { mutableStateOf(false) }
@@ -88,6 +97,7 @@ fun SettingsScreen(
     val textMain = MaterialTheme.colorScheme.onBackground
     val textSub = MaterialTheme.colorScheme.onSurfaceVariant
     val cardSurface = MaterialTheme.colorScheme.surfaceVariant
+
     Scaffold(
         containerColor = bgMain,
         topBar = {
@@ -143,6 +153,7 @@ fun SettingsScreen(
                         checked = settings.showVideoSize,
                         onCheckedChange = { onUpdateSettings(settings.copy(showVideoSize = it)) }
                     )
+
                     SettingSwitchRow(
                         title = "Show Video FPS (30/60 FPS)",
                         subtitle = "Display frame rate badge under video title",
@@ -180,7 +191,13 @@ fun SettingsScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Button(
-                        onClick = { pinInput = ""; showPinDialog = true },
+                        onClick = {
+                            pinFirstInput = ""
+                            pinConfirmInput = ""
+                            isPinConfirmStep = false
+                            pinDialogError = null
+                            showPinDialog = true
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = cardSurface),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -220,6 +237,7 @@ fun SettingsScreen(
                     )
                 }
             }
+
             item {
                 SettingsCategoryCard(title = "4. Hybrid Decoder Engine", icon = Icons.Rounded.Memory) {
                     Text("Default Decoder Priority: ${settings.defaultDecoder}", color = textMain, fontSize = 14.sp)
@@ -308,34 +326,109 @@ fun SettingsScreen(
             }
         }
     }
+
     if (showPinDialog) {
+        val pinFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(isPinConfirmStep) {
+            runCatching { pinFocusRequester.requestFocus() }
+        }
         AlertDialog(
-            onDismissRequest = { showPinDialog = false },
-            title = { Text("Set 4-Digit Privacy PIN") },
+            onDismissRequest = {
+                showPinDialog = false
+                pinFirstInput = ""
+                pinConfirmInput = ""
+                isPinConfirmStep = false
+                pinDialogError = null
+            },
+            title = {
+                Text(if (isPinConfirmStep) "Confirm 4-Digit Privacy PIN" else "Set 4-Digit Privacy PIN")
+            },
             text = {
-                OutlinedTextField(
-                    value = pinInput,
-                    onValueChange = { if (it.length <= 4 && it.all { ch -> ch.isDigit() }) pinInput = it },
-                    label = { Text("Enter 4 digits") },
-                    singleLine = true
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isPinConfirmStep) "Re-enter the same 4-digit PIN to confirm."
+                        else "Enter a new 4-digit PIN for Privacy Vault.",
+                        fontSize = 13.sp,
+                        color = textSub
+                    )
+                    OutlinedTextField(
+                        value = if (isPinConfirmStep) pinConfirmInput else pinFirstInput,
+                        onValueChange = { raw ->
+                            val digits = raw.filter { it.isDigit() }.take(4)
+                            pinDialogError = null
+                            if (!isPinConfirmStep) {
+                                pinFirstInput = digits
+                                if (digits.length == 4) {
+                                    pinConfirmInput = ""
+                                    isPinConfirmStep = true
+                                }
+                            } else {
+                                pinConfirmInput = digits
+                                if (digits.length == 4) {
+                                    if (digits == pinFirstInput) {
+                                        onUpdateSettings(settings.copy(privacyPin = digits))
+                                        showPinDialog = false
+                                        pinFirstInput = ""
+                                        pinConfirmInput = ""
+                                        isPinConfirmStep = false
+                                        Toast.makeText(context, "Privacy PIN updated", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        pinDialogError = "PINs did not match. Try again."
+                                        pinFirstInput = ""
+                                        pinConfirmInput = ""
+                                        isPinConfirmStep = false
+                                    }
+                                }
+                            }
+                        },
+                        label = { Text(if (isPinConfirmStep) "Confirm 4 digits" else "Enter 4 digits") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(pinFocusRequester)
+                    )
+                    if (pinDialogError != null) {
+                        Text(pinDialogError!!, color = Color(0xFFEF5350), fontSize = 12.sp)
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
+                    enabled = (!isPinConfirmStep && pinFirstInput.length == 4) ||
+                        (isPinConfirmStep && pinConfirmInput.length == 4),
                     onClick = {
-                        if (pinInput.length == 4) {
-                            onUpdateSettings(settings.copy(privacyPin = pinInput))
+                        if (!isPinConfirmStep && pinFirstInput.length == 4) {
+                            pinConfirmInput = ""
+                            isPinConfirmStep = true
+                        } else if (isPinConfirmStep && pinConfirmInput == pinFirstInput) {
+                            onUpdateSettings(settings.copy(privacyPin = pinConfirmInput))
                             showPinDialog = false
+                            pinFirstInput = ""
+                            pinConfirmInput = ""
+                            isPinConfirmStep = false
+                            Toast.makeText(context, "Privacy PIN updated", Toast.LENGTH_SHORT).show()
+                        } else {
+                            pinDialogError = "PINs did not match. Try again."
+                            pinFirstInput = ""
+                            pinConfirmInput = ""
+                            isPinConfirmStep = false
                         }
                     }
-                ) { Text("Save PIN", color = RinoxBlue) }
+                ) { Text(if (isPinConfirmStep) "Save PIN" else "Next", color = RinoxBlue) }
             },
             dismissButton = {
-                TextButton(onClick = { showPinDialog = false }) { Text("Cancel") }
+                TextButton(onClick = {
+                    showPinDialog = false
+                    pinFirstInput = ""
+                    pinConfirmInput = ""
+                    isPinConfirmStep = false
+                    pinDialogError = null
+                }) { Text("Cancel") }
             }
         )
     }
-
     if (isDownloadingUpdate) {
         AlertDialog(
             onDismissRequest = {},
