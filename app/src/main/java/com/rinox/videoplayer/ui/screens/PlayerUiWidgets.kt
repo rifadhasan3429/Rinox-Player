@@ -1,5 +1,11 @@
 package com.rinox.videoplayer.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,12 +17,15 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -24,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rinox.videoplayer.ui.theme.RinoxCyan
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private val GlassFillDefault = Color(0x2EFFFFFF)
@@ -33,6 +43,35 @@ private val GlassRimDark = Color(0x3DFFFFFF)
 private val GlassFillActive = Color(0x3D00E5FF)
 private val GlassRimActive = Color(0x9900E5FF)
 
+@Stable
+class PlayerFeedbackState {
+    var message by mutableStateOf<String?>(null)
+        private set
+    var icon by mutableStateOf<ImageVector?>(null)
+        private set
+    var isError by mutableStateOf(false)
+        private set
+    var triggerId by mutableIntStateOf(0)
+        private set
+
+    fun show(text: String, badgeIcon: ImageVector? = null, error: Boolean = false) {
+        message = text
+        icon = badgeIcon
+        isError = error
+        triggerId += 1
+    }
+
+    fun dismiss() {
+        message = null
+        icon = null
+        isError = false
+    }
+}
+
+@Composable
+fun rememberPlayerFeedbackState(): PlayerFeedbackState {
+    return remember { PlayerFeedbackState() }
+}
 internal fun Modifier.liquidGlassSurface(
     shape: Shape,
     active: Boolean = false,
@@ -53,6 +92,106 @@ internal fun Modifier.liquidGlassSurface(
         .background(fill)
         .border(width = 1.dp, color = rim, shape = shape)
 }
+
+@Composable
+internal fun BoxScope.LiquidGlassFeedbackPill(
+    feedbackState: PlayerFeedbackState,
+    isInPipMode: Boolean
+) {
+    val msg = feedbackState.message
+    val trigger = feedbackState.triggerId
+    var visible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(trigger) {
+        if (trigger > 0 && !feedbackState.message.isNullOrBlank()) {
+            visible = true
+            delay(1850L)
+            visible = false
+            delay(180L)
+            if (!visible) {
+                feedbackState.dismiss()
+            }
+        }
+    }
+
+    AnimatedVisibility(
+        visible = visible && !msg.isNullOrBlank() && !isInPipMode,
+        enter = fadeIn() + scaleIn(initialScale = 0.94f),
+        exit = fadeOut() + scaleOut(targetScale = 0.94f),
+        modifier = Modifier
+            .align(Alignment.TopCenter)
+            .statusBarsPadding()
+            .padding(top = 56.dp, start = 20.dp, end = 20.dp)
+    ) {
+        val rimBrush = Brush.horizontalGradient(
+            colors = if (feedbackState.isError) {
+                listOf(Color(0x99FF5252), Color(0x52FFFFFF), Color(0x99FF5252))
+            } else {
+                listOf(Color(0x9900E5FF), Color(0x66FFFFFF), Color(0x992196F3))
+            }
+        )
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(Color(0xD60E1420))
+                .border(width = 1.dp, brush = rimBrush, shape = CircleShape)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            feedbackState.icon?.let { ic ->
+                Icon(
+                    imageVector = ic,
+                    contentDescription = null,
+                    tint = if (feedbackState.isError) Color(0xFFFF6B6B) else RinoxCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Text(
+                text = msg ?: "",
+                color = Color.White,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+@Composable
+internal fun AutoFullDisplayButton(
+    active: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .liquidGlassSurface(shape = CircleShape, active = active)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        val strokeColor = if (active) RinoxCyan else Color.White
+        Canvas(modifier = Modifier.size(18.dp)) {
+            val w = size.width
+            val h = size.height
+            val seg = w * 0.28f
+            val sw = 2.dp.toPx()
+            // Top-left corner
+            drawLine(strokeColor, Offset(0f, 0f), Offset(seg, 0f), sw, StrokeCap.Round)
+            drawLine(strokeColor, Offset(0f, 0f), Offset(0f, seg), sw, StrokeCap.Round)
+            // Top-right corner
+            drawLine(strokeColor, Offset(w - seg, 0f), Offset(w, 0f), sw, StrokeCap.Round)
+            drawLine(strokeColor, Offset(w, 0f), Offset(w, seg), sw, StrokeCap.Round)
+            // Bottom-left corner
+            drawLine(strokeColor, Offset(0f, h - seg), Offset(0f, h), sw, StrokeCap.Round)
+            drawLine(strokeColor, Offset(0f, h), Offset(seg, h), sw, StrokeCap.Round)
+            // Bottom-right corner
+            drawLine(strokeColor, Offset(w - seg, h), Offset(w, h), sw, StrokeCap.Round)
+            drawLine(strokeColor, Offset(w, h - seg), Offset(w, h), sw, StrokeCap.Round)
+        }
+    }
+}
+
 @Composable
 internal fun SelectableOptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
@@ -80,7 +219,6 @@ internal fun SelectableOptionRow(label: String, selected: Boolean, onClick: () -
         )
     }
 }
-
 @Composable
 internal fun MxRoundCircleButton(
     icon: ImageVector,
@@ -135,6 +273,7 @@ internal fun MxRoundTextButton(
         )
     }
 }
+
 @Composable
 internal fun MxLabeledCircleItem(
     icon: ImageVector? = null,
