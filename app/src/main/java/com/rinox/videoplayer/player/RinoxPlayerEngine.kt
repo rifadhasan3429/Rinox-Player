@@ -32,7 +32,6 @@ data class TrackInfoItem(
     val trackIndex: Int,
     val isSelected: Boolean
 )
-
 @OptIn(UnstableApi::class)
 class RinoxPlayerEngine(private val context: Context) {
 
@@ -48,6 +47,10 @@ class RinoxPlayerEngine(private val context: Context) {
     private var openingRecoveryInProgress: Boolean = false
     private val openingSkipProbesMs = longArrayOf(3_000L, 6_000L, 10_000L, 15_000L)
 
+    fun resetIoRecoveryCount() {
+        ioRecoveryAttempts = 0
+    }
+
     fun resetRecoveryState() {
         ioRecoveryAttempts = 0
         openingSkipAttemptIndex = 0
@@ -56,16 +59,12 @@ class RinoxPlayerEngine(private val context: Context) {
     }
 
     /**
-     * Recovery-only seek. This is never used by normal double-tap/seek-bar seeking.
-     *
-     * The player may be in ExoPlayer's error/idle state here, so prepare() is required
-     * after setting the new target. The target is kept inside a conservative opening
-     * window; each failed attempt advances to the next probe and is strictly bounded.
+     * Recovery-only seek. Normal double-tap and seek-bar actions must continue
+     * using the player's regular PREVIOUS_SYNC seek policy.
      */
     fun trySkipDamagedOpeningSegment(knownDurationMs: Long): Long? {
         val player = exoPlayer ?: return null
         if (openingRecoveryInProgress) return null
-        if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
 
         val safeMax = if (knownDurationMs > 20_000L) {
             (knownDurationMs / 3L).coerceAtMost(30_000L)
@@ -74,7 +73,6 @@ class RinoxPlayerEngine(private val context: Context) {
         }
         if (safeMax <= 2_500L) return null
 
-        // Advance past probes that are outside the safe opening window.
         while (openingSkipAttemptIndex < openingSkipProbesMs.size &&
             openingSkipProbesMs[openingSkipAttemptIndex] > safeMax
         ) {
@@ -86,8 +84,6 @@ class RinoxPlayerEngine(private val context: Context) {
         openingSkipAttemptIndex++
         return try {
             openingRecoveryInProgress = true
-            // NEXT_SYNC is scoped to this recovery attempt. STATE_READY restores
-            // PREVIOUS_SYNC, which remains the normal interactive seeking policy.
             player.setSeekParameters(SeekParameters.NEXT_SYNC)
             player.seekTo(candidatePos)
             player.playWhenReady = true
@@ -101,6 +97,7 @@ class RinoxPlayerEngine(private val context: Context) {
             null
         }
     }
+
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
         val lower = fileNameOrUri.lowercase()
         return when {
@@ -178,25 +175,7 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
-    fun release() {
-        try {
-            nativeEqualizer?.enabled = false
-            nativeEqualizer?.release()
-            nativeEqualizer = null
-        } catch (_: Exception) {}
-        try {
-            loudnessEnhancer?.enabled = false
-            loudnessEnhancer?.release()
-            loudnessEnhancer = null
-        } catch (_: Exception) {}
-        try {
-            exoPlayer?.stop()
-            exoPlayer?.release()
-            exoPlayer = null
-        } catch (_: Exception) {}
-    }
-
-    fun buildPlayer(
+        fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
         pauseOnHeadphoneUnplug: Boolean = true,
@@ -208,7 +187,7 @@ class RinoxPlayerEngine(private val context: Context) {
         onVideoEnded: () -> Unit,
         onTracksChanged: () -> Unit
     ): ExoPlayer {
-        this.release()
+        release()
         activeDecoderMode = decoderMode
 
         val extMode = when (decoderMode) {
@@ -265,14 +244,13 @@ class RinoxPlayerEngine(private val context: Context) {
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                // A recovery probe that errors before STATE_READY has failed.
-                // Release the guard so the next bounded probe can be attempted.
                 if (openingRecoveryInProgress) openingRecoveryInProgress = false
 
                 val curPos = player.currentPosition.coerceAtLeast(0L)
                 val effectiveDur = if (player.duration > 0L) player.duration else knownDurationMs
-                val isOpeningCorruptCandidate = curPos < 15_000L && effectiveDur > 20_000L && (
-                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                val isOpeningCorruptCandidate = curPos < 15_000L &&
+                    effectiveDur > 20_000L && (
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
@@ -298,20 +276,26 @@ class RinoxPlayerEngine(private val context: Context) {
                     return
                 }
 
-                when (activeDecoderMode) {
-                    "HW" -> onErrorFallback("HW+")
-                    "HW+" -> onErrorFallback("SW")
-                    else -> {
-                        onFatalError(buildFriendlyCodecError(error, player.videoFormat, player.audioFormat))
-                    }
+                val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                if (isDecoderError && activeDecoderMode == "HW") {
+                    onErrorFallback("HW+")
+                    return
                 }
+                if (isDecoderError && activeDecoderMode != "SW") {
+                    onErrorFallback("SW")
+                    return
+                }
+
+                onFatalError(
+                    "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
+                )
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     ioRecoveryAttempts = 0
                     openingRecoveryInProgress = false
-                    // Always restore the low-latency interactive seek policy.
                     player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
@@ -325,8 +309,8 @@ class RinoxPlayerEngine(private val context: Context) {
 
         exoPlayer = player
         return player
-    }
-    fun prepareMedia(
+        }
+            fun prepareMedia(
         uri: Uri,
         videoPath: String,
         startPositionMs: Long,
@@ -459,4 +443,24 @@ class RinoxPlayerEngine(private val context: Context) {
             val sessionId = player.audioSessionId
             if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
             if (nativeEqualizer == null) {
- 
+                nativeEqualizer = Equalizer(0, sessionId)
+            }
+            if (presetIndex < 0) {
+                nativeEqualizer?.enabled = false
+            } else {
+                nativeEqualizer?.usePreset(presetIndex.toShort())
+                nativeEqualizer?.enabled = true
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun getAudioTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_AUDIO)
+
+    fun getSubtitleTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_TEXT)
+
+    fun getTracks(trackType: @C.TrackType Int): List<TrackInfoItem> {
+        val player = exoPlayer ?: return emptyList()
+        val result = mutableListOf<TrackInfoItem>()
+        player.currentTracks.groups.forEachIndexed { gIdx, group ->
+            if (group.type == trackType) {
+                for (tIdx in 0 until gro
