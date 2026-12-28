@@ -1048,6 +1048,7 @@ data class SelectionBarAction(
     val isDestructive: Boolean = false,
     val onClick: () -> Unit
 )
+
 @Composable
 fun MultiSelectionActionBar(
     actions: List<SelectionBarAction>,
@@ -1055,54 +1056,66 @@ fun MultiSelectionActionBar(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val barBg = if (isDark) Color(0xE6141923) else Color(0xF5FFFFFF)
-    val borderCol = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.12f)
+    val barBg = if (isDark) DarkCard else Color.White
+    val borderCol = if (isDark) Color.White.copy(alpha = 0.14f) else Color(0xFFDCE2EC)
     val labelCol = if (isDark) Color.White else Color(0xFF111318)
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         shape = RoundedCornerShape(20.dp),
         color = barBg,
-        shadowElevation = 10.dp,
+        shadowElevation = 8.dp,
         border = BorderStroke(1.dp, borderCol)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             actions.forEach { item ->
                 val tint = when {
-                    !item.enabled -> Color.Gray.copy(alpha = 0.45f)
+                    !item.enabled -> Color.Gray.copy(alpha = 0.42f)
                     item.isDestructive -> Color(0xFFEF5350)
                     else -> accentColor
                 }
                 val textTint = when {
-                    !item.enabled -> Color.Gray.copy(alpha = 0.55f)
+                    !item.enabled -> Color.Gray.copy(alpha = 0.50f)
                     item.isDestructive -> Color(0xFFEF5350)
                     else -> labelCol
                 }
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .widthIn(min = 60.dp)
+                        .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .alpha(if (item.enabled) 1f else 0.55f)
                         .clickable(enabled = item.enabled) { item.onClick() }
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .padding(vertical = 6.dp)
                 ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = tint,
-                        modifier = Modifier.size(21.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    !item.enabled -> Color.Transparent
+                                    item.isDestructive -> Color(0xFFEF5350).copy(alpha = 0.12f)
+                                    else -> accentColor.copy(alpha = 0.12f)
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.label,
+                            tint = tint,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = item.label,
@@ -1118,113 +1131,132 @@ fun MultiSelectionActionBar(
         }
     }
 }
-
 @Composable
-fun PrivacyPinSetupCard(
+fun PrivacyPinCard(
     title: String,
     subtitle: String,
+    pinValue: String,
+    errorMsg: String?,
     isDark: Boolean,
     accentColor: Color,
-    onPinConfirmed: (String) -> Unit,
+    onPinChange: (String) -> Unit,
+    onStartOver: (() -> Unit)? = null,
     onCancel: (() -> Unit)? = null
 ) {
-    var firstPin by remember { mutableStateOf("") }
-    var confirmPin by remember { mutableStateOf("") }
-    var isConfirmStep by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
     val focusRequester = remember { FocusRequester() }
     val textColor = if (isDark) Color.White else Color(0xFF111318)
+    val subColor = if (isDark) Color(0xFF9AA3B2) else Color(0xFF5A6270)
+    val cardBg = if (isDark) DarkCard else Color.White
+    val borderCol = if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFDCE2EC)
 
-    LaunchedEffect(isConfirmStep) {
+    LaunchedEffect(title) {
         runCatching { focusRequester.requestFocus() }
     }
 
-    Column(
+    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(horizontal = 24.dp),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = cardBg),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+        border = BorderStroke(1.dp, borderCol)
     ) {
-        Icon(Icons.Rounded.Lock, contentDescription = null, tint = accentColor, modifier = Modifier.size(56.dp))
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = if (isConfirmStep) "Confirm 4-Digit PIN" else title,
-            color = textColor,
-            fontSize = 19.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = if (isConfirmStep) "Re-enter the same 4-digit PIN to confirm" else subtitle,
-            color = Color.Gray,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        OutlinedTextField(
-            value = if (isConfirmStep) confirmPin else firstPin,
-            onValueChange = { raw ->
-                val digits = raw.filter { it.isDigit() }.take(4)
-                errorMsg = null
-                if (!isConfirmStep) {
-                    firstPin = digits
-                    if (digits.length == 4) {
-                        confirmPin = ""
-                        isConfirmStep = true
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(58.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Lock,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = title,
+                color = textColor,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                color = subColor,
+                fontSize = 12.5.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                repeat(4) { idx ->
+                    val filled = idx < pinValue.length
+                    val slotBorder = when {
+                        errorMsg != null -> Color(0xFFEF5350)
+                        filled -> accentColor
+                        else -> if (isDark) Color.White.copy(alpha = 0.22f) else Color(0xFFCBD5E1)
                     }
-                } else {
-                    confirmPin = digits
-                    if (digits.length == 4) {
-                        if (digits == firstPin) {
-                            val validPin = digits
-                            firstPin = ""
-                            confirmPin = ""
-                            isConfirmStep = false
-                            onPinConfirmed(validPin)
-                        } else {
-                            errorMsg = "PINs did not match. Please try again."
-                            confirmPin = ""
-                            firstPin = ""
-                            isConfirmStep = false
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (filled) accentColor.copy(alpha = 0.14f)
+                                else if (isDark) Color.White.copy(alpha = 0.04f)
+                                else Color(0xFFF4F7FB)
+                            )
+                            .border(1.5.dp, slotBorder, RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (filled) {
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
                         }
                     }
                 }
-            },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            placeholder = { Text(if (isConfirmStep) "Re-enter 4 digits" else "Enter 4 digits") },
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focusRequester)
-        )
-        if (errorMsg != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = errorMsg!!, color = Color(0xFFEF5350), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        }
-        if (isConfirmStep || onCancel != null) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (isConfirmStep) {
-                    TextButton(onClick = {
-                        firstPin = ""
-                        confirmPin = ""
-                        errorMsg = null
-                        isConfirmStep = false
-                    }) {
-                        Text("Start Over", color = accentColor)
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            OutlinedTextField(
+                value = pinValue,
+                onValueChange = { raw -> onPinChange(raw.filter { it.isDigit() }.take(4)) },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                placeholder = { Text("Enter 4-digit PIN", fontSize = 13.sp) },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+            )
+            if (errorMsg != null) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(text = errorMsg, color = Color(0xFFEF5350), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            if (onStartOver != null || onCancel != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (onStartOver != null) {
+                        TextButton(onClick = onStartOver) {
+                            Text("Start Over", color = accentColor, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                }
-                if (onCancel != null) {
-                    TextButton(onClick = {
-                        firstPin = ""
-                        confirmPin = ""
-                        errorMsg = null
-                        isConfirmStep = false
-                        onCancel()
-                    }) {
-                        Text("Cancel", color = Color.Gray)
+                    if (onCancel != null) {
+                        TextButton(onClick = onCancel) {
+                            Text("Cancel", color = Color.Gray)
+                        }
                     }
                 }
             }
