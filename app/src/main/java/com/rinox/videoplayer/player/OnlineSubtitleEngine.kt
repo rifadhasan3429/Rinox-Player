@@ -12,13 +12,25 @@ import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
+
+data class VideoIdentity(
+    val cleanTitle: String,
+    val year: String?,
+    val seasonEpisodeTag: String?,
+    val releaseTokens: Set<String>,
+    val movieHash: String?,
+    val fileSizeBytes: Long,
+    val durationMs: Long
+)
 
 data class OnlineSubtitleItem(
     val id: String,
@@ -27,7 +39,9 @@ data class OnlineSubtitleItem(
     val languageCode: String,
     val downloadUrl: String,
     val sourceSite: String,
-    val sizeLabel: String = "SRT"
+    val sizeLabel: String = "SRT",
+    val matchScore: Int = 0,
+    val matchReason: String = ""
 )
 
 object OnlineSubtitleEngine {
@@ -76,10 +90,12 @@ object OnlineSubtitleEngine {
         SubtitleProviderMirror("Wyzie Subf2m", "https://sub.wyzie.ru/search?q={q}&source=subf2m", "wyzie"),
         SubtitleProviderMirror("Wyzie Podnapisi", "https://sub.wyzie.ru/search?q={q}&source=podnapisi", "wyzie"),
         SubtitleProviderMirror("Wyzie YIFY", "https://sub.wyzie.ru/search?q={q}&source=yify", "wyzie"),
+        SubtitleProviderMirror("OpenSubtitles Hash", "https://rest.opensubtitles.org/search/moviehash-{hash}/moviebytesize-{bytes}", "os_hash"),
         SubtitleProviderMirror("OpenSubtitles REST", "https://rest.opensubtitles.org/search/query-{q}", "os_rest"),
         SubtitleProviderMirror("OpenSubtitles Alt", "https://rest.opensubtitles.org/search/sublanguageid-{lang3}/query-{q}", "os_rest"),
         SubtitleProviderMirror("OpenSubtitles V3", "https://opensubtitles-v3.strem.io/subtitles/movie/{q}.json", "stremio"),
         SubtitleProviderMirror("OpenSubtitles Series", "https://opensubtitles-v3.strem.io/subtitles/series/{q}.json", "stremio"),
+        SubtitleProviderMirror("BanglaSubtitle.com", "https://banglasubtitle.com/wp-json/wp/v2/posts?search={q}&per_page=10", "banglasub"),
         SubtitleProviderMirror("Subsource Mirror", "https://api.subsource.net/api/searchMovie?query={q}", "subsource"),
         SubtitleProviderMirror("SubDL Public API", "https://api.subdl.com/api/v1/subtitles?film_name={q}", "subdl"),
         SubtitleProviderMirror("Addic7ed Mirror", "https://sub.wyzie.ru/search?q={q}&source=addic7ed", "wyzie"),
@@ -108,19 +124,130 @@ object OnlineSubtitleEngine {
         name = name.replace(".", " ").replace("_", " ").replace("-", " ")
         return name.replace(Regex("\\s+"), " ").trim().ifEmpty { rawFileName.substringBeforeLast(".") }
     }
-        suspend fun searchAllSources(query: String, langCode: String): List<OnlineSubtitleItem> = withContext(Dispatchers.IO) {
+
+    suspend fun buildVideoIdentity(
+        fileName: String,
+        filePath: String,
+        fileSizeBytes: Long,
+        durationMs: Long
+    ): VideoIdentity = withContext(Dispatchers.IO) {
+        val base = fileName.substringBeforeLast(".")
+        val yearMatch = Regex("\\b(19\\d{2}|20\\d{2})\\b").find(base)?.value
+        val epMatch = Regex("(?i)\\b(S\\d{1,2}E\\d{1,2}|\\d{1,2}x\\d{1,2})\\b").find(base)?.value?.uppercase(Locale.US)
+        val tokens = tokenizeReleaseString(base)
+        val file = if (filePath.isNotEmpty()) File(filePath) else null
+        val actualSize = if (file != null && file.exists()) file.length() else fileSizeBytes
+        val hash = if (file != null && file.exists() && file.canRead() && actualSize >= 131072L) {
+            computeOpenSubtitlesHash(file, actualSize)
+        } else null
+        VideoIdentity(
+            cleanTitle = extractCleanSearchQuery(fileName),
+            year = yearMatch,
+            seasonEpisodeTag = epMatch,
+            releaseTokens = tokens,
+            movieHash = hash,
+            fileSizeBytes = actualSize,
+            durationMs = durationMs
+        )
+    }
+    private fun tokenizeReleaseString(raw: String): Set<String> {
+        return raw.lowercase(Locale.US)
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 }
+            .toSet()
+    }
+
+    private fun computeOpenSubtitlesHash(file: File, fileSize: Long): String? {
+        return try {
+            val chunkSize = 65536L
+            var hash = fileSize
+            RandomAccessFile(file, "r").use { raf ->
+                val headBytes = ByteArray(chunkSize.toInt())
+                raf.seek(0L)
+                raf.readFully(headBytes)
+                val headBuf = ByteBuffer.wrap(headBytes).order(ByteOrder.LITTLE_ENDIAN)
+                while (headBuf.remaining() >= 8) {
+                    hash += headBuf.long
+                }
+                val tailBytes = ByteArray(chunkSize.toInt())
+                raf.seek((fileSize - chunkSize).coerceAtLeast(0L))
+                raf.readFully(tailBytes)
+                val tailBuf = ByteBuffer.wrap(tailBytes).order(ByteOrder.LITTLE_ENDIAN)
+                while (tailBuf.remaining() >= 8) {
+                    hash += tailBuf.long
+                }
+            }
+            String.format(Locale.US, "%016x", hash)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun scoreSubtitleCandidate(
+        item: OnlineSubtitleItem,
+        identity: VideoIdentity?,
+        queryTokens: Set<String>
+    ): OnlineSubtitleItem {
+        if (identity == null) return item
+        val candTokens = tokenizeReleaseString(item.fileName)
+        val reasons = mutableListOf<String>()
+        var score = 0
+
+        if (item.matchReason == "Exact Hash Match") {
+            score += 120
+            reasons.add("Exact Hash Match")
+        }
+
+        val overlap = queryTokens.intersect(candTokens)
+        if (queryTokens.isNotEmpty()) {
+            val ratio = overlap.size.toFloat() / queryTokens.size.toFloat()
+            score += (ratio * 45f).toInt()
+            if (ratio >= 0.7f) reasons.add("Title Match")
+        }
+
+        val ep = identity.seasonEpisodeTag
+        if (ep != null) {
+            if (item.fileName.contains(ep, ignoreCase = true)) {
+                score += 35
+                reasons.add("Episode $ep")
+            } else {
+                score -= 25
+            }
+        }
+
+        val yr = identity.year
+        if (yr != null && candTokens.contains(yr)) {
+            score += 15
+            reasons.add(yr)
+        }
+
+        val releaseOverlap = identity.releaseTokens.intersect(candTokens) - queryTokens
+        if (releaseOverlap.isNotEmpty()) {
+            score += (releaseOverlap.size * 8).coerceAtMost(24)
+            reasons.add("Release Sync")
+        }
+
+        val label = reasons.distinct().take(2).joinToString(" • ").ifEmpty { "Title Search" }
+        return item.copy(matchScore = score.coerceAtLeast(0), matchReason = label)
+    }
+    suspend fun searchAllSources(
+        query: String,
+        langCode: String,
+        videoIdentity: VideoIdentity? = null
+    ): List<OnlineSubtitleItem> = withContext(Dispatchers.IO) {
         val cleanQ = query.trim()
         if (cleanQ.isEmpty()) return@withContext emptyList()
 
         val encodedQ = URLEncoder.encode(cleanQ, "UTF-8")
         val lang3 = toIso6392(langCode)
+        val queryTokens = tokenizeReleaseString(cleanQ)
 
         val allItems = coroutineScope {
             VERIFIED_SUBTITLE_SOURCES.map { provider ->
                 async {
                     withTimeoutOrNull(4500L) {
                         runCatching {
-                            queryProviderSafe(provider, encodedQ, langCode, lang3)
+                            queryProviderSafe(provider, encodedQ, langCode, lang3, videoIdentity)
                         }.getOrDefault(emptyList())
                     } ?: emptyList()
                 }
@@ -138,6 +265,8 @@ object OnlineSubtitleEngine {
 
         return@withContext filtered
             .distinctBy { it.downloadUrl.ifEmpty { "${it.sourceSite}_${it.fileName}" } }
+            .map { scoreSubtitleCandidate(it, videoIdentity, queryTokens) }
+            .sortedByDescending { it.matchScore }
             .take(80)
     }
 
@@ -145,8 +274,23 @@ object OnlineSubtitleEngine {
         provider: SubtitleProviderMirror,
         encodedQ: String,
         langCode: String,
-        lang3: String
+        lang3: String,
+        identity: VideoIdentity?
     ): List<OnlineSubtitleItem> {
+        if (provider.mode == "os_hash") {
+            val hash = identity?.movieHash ?: return emptyList()
+            val bytes = identity.fileSizeBytes
+            if (bytes <= 0L) return emptyList()
+            val hashUrl = provider.endpointTemplate
+                .replace("{hash}", hash)
+                .replace("{bytes}", bytes.toString())
+            return parseOpenSubtitlesResponse(hashUrl, provider.name, isHashMatch = true)
+        }
+
+        if (provider.mode == "banglasub" && langCode != "all" && langCode != "bn") {
+            return emptyList()
+        }
+
         var urlStr = provider.endpointTemplate
             .replace("{q}", encodedQ)
             .replace("{lang}", if (langCode == "all") "en" else langCode)
@@ -158,12 +302,12 @@ object OnlineSubtitleEngine {
 
         return when (provider.mode) {
             "wyzie" -> parseWyzieResponse(urlStr, provider.name)
-            "os_rest" -> parseOpenSubtitlesResponse(urlStr, provider.name)
+            "os_rest" -> parseOpenSubtitlesResponse(urlStr, provider.name, isHashMatch = false)
             "stremio" -> parseStremioResponse(urlStr, provider.name)
+            "banglasub" -> parseBanglaSubtitleResponse(urlStr, provider.name)
             else -> parseGenericJsonSubtitles(urlStr, provider.name)
         }
     }
-
     private fun fetchJsonString(urlStr: String, extraHeaders: Map<String, String> = emptyMap()): String? {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             connectTimeout = 4000
@@ -183,7 +327,39 @@ object OnlineSubtitleEngine {
             conn.disconnect()
         }
     }
-        private fun parseWyzieResponse(urlStr: String, siteName: String): List<OnlineSubtitleItem> {
+
+    private fun parseBanglaSubtitleResponse(urlStr: String, siteName: String): List<OnlineSubtitleItem> {
+        val raw = fetchJsonString(urlStr) ?: return emptyList()
+        val arr = JSONArray(raw)
+        val out = ArrayList<OnlineSubtitleItem>()
+        val fileRegex = Regex("""href=["'](https?://[^"']+\.(?:srt|zip|ass|vtt))["']""", RegexOption.IGNORE_CASE)
+        for (i in 0 until arr.length()) {
+            val post = arr.optJSONObject(i) ?: continue
+            val postTitle = post.optJSONObject("title")?.optString("rendered")
+                ?.replace(Regex("<[^>]*>"), "")?.trim().orEmpty()
+            val contentHtml = post.optJSONObject("content")?.optString("rendered").orEmpty()
+            val matchedUrls = fileRegex.findAll(contentHtml).map { it.groupValues[1] }.distinct().toList()
+            matchedUrls.forEachIndexed { mIdx, dlUrl ->
+                val cleanTitle = (postTitle.ifEmpty { "Bangla_Subtitle_${i + 1}" }) +
+                    if (matchedUrls.size > 1) "_Part${mIdx + 1}.srt" else ".srt"
+                val extLabel = dlUrl.substringAfterLast('.', "SRT").uppercase(Locale.US).take(4)
+                out.add(
+                    OnlineSubtitleItem(
+                        id = "${siteName}_${i}_${mIdx}_${dlUrl.hashCode()}",
+                        fileName = cleanTitle,
+                        languageName = "Bengali",
+                        languageCode = "bn",
+                        downloadUrl = dlUrl,
+                        sourceSite = siteName,
+                        sizeLabel = extLabel
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun parseWyzieResponse(urlStr: String, siteName: String): List<OnlineSubtitleItem> {
         val raw = fetchJsonString(urlStr) ?: return emptyList()
         val arr = JSONArray(raw)
         val out = ArrayList<OnlineSubtitleItem>(arr.length())
@@ -211,8 +387,90 @@ object OnlineSubtitleEngine {
         }
         return out
     }
+    private fun fetchJsonString(urlStr: String, extraHeaders: Map<String, String> = emptyMap()): String? {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 4000
+            readTimeout = 4500
+            requestMethod = "GET"
+            setRequestProperty("User-Agent", "TemporaryUserAgent")
+            setRequestProperty("Accept", "application/json")
+            extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+        }
+        return try {
+            if (conn.responseCode in 200..299) {
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn.disconnect()
+        }
+    }
 
-    private fun parseOpenSubtitlesResponse(urlStr: String, siteName: String): List<OnlineSubtitleItem> {
+    private fun parseBanglaSubtitleResponse(urlStr: String, siteName: String): List<OnlineSubtitleItem> {
+        val raw = fetchJsonString(urlStr) ?: return emptyList()
+        val arr = JSONArray(raw)
+        val out = ArrayList<OnlineSubtitleItem>()
+        val fileRegex = Regex("""href=["'](https?://[^"']+\.(?:srt|zip|ass|vtt))["']""", RegexOption.IGNORE_CASE)
+        for (i in 0 until arr.length()) {
+            val post = arr.optJSONObject(i) ?: continue
+            val postTitle = post.optJSONObject("title")?.optString("rendered")
+                ?.replace(Regex("<[^>]*>"), "")?.trim().orEmpty()
+            val contentHtml = post.optJSONObject("content")?.optString("rendered").orEmpty()
+            val matchedUrls = fileRegex.findAll(contentHtml).map { it.groupValues[1] }.distinct().toList()
+            matchedUrls.forEachIndexed { mIdx, dlUrl ->
+                val cleanTitle = (postTitle.ifEmpty { "Bangla_Subtitle_${i + 1}" }) +
+                    if (matchedUrls.size > 1) "_Part${mIdx + 1}.srt" else ".srt"
+                val extLabel = dlUrl.substringAfterLast('.', "SRT").uppercase(Locale.US).take(4)
+                out.add(
+                    OnlineSubtitleItem(
+                        id = "${siteName}_${i}_${mIdx}_${dlUrl.hashCode()}",
+                        fileName = cleanTitle,
+                        languageName = "Bengali",
+                        languageCode = "bn",
+                        downloadUrl = dlUrl,
+                        sourceSite = siteName,
+                        sizeLabel = extLabel
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun parseWyzieResponse(urlStr: String, siteName: String): List<OnlineSubtitleItem> {
+        val raw = fetchJsonString(urlStr) ?: return emptyList()
+        val arr = JSONArray(raw)
+        val out = ArrayList<OnlineSubtitleItem>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val dlUrl = obj.optString("url").ifEmpty { obj.optString("downloadUrl") }
+            if (dlUrl.isEmpty()) continue
+            val lang = obj.optString("language", "en")
+            val displayLang = obj.optString("display", Locale(lang).displayLanguage.ifEmpty { lang })
+            val file = obj.optString("fileName").ifEmpty {
+                obj.optString("release").ifEmpty { "Subtitle_${i + 1}.srt" }
+            }
+            val fmt = obj.optString("format", "srt").uppercase(Locale.US)
+            out.add(
+                OnlineSubtitleItem(
+                    id = "${siteName}_${i}_${dlUrl.hashCode()}",
+                    fileName = file,
+                    languageName = displayLang,
+                    languageCode = lang,
+                    downloadUrl = dlUrl,
+                    sourceSite = siteName,
+                    sizeLabel = fmt
+                )
+            )
+        }
+        return out
+    }
+    private fun parseOpenSubtitlesResponse(
+        urlStr: String,
+        siteName: String,
+        isHashMatch: Boolean = false
+    ): List<OnlineSubtitleItem> {
         val raw = fetchJsonString(urlStr, mapOf("X-User-Agent" to "TemporaryUserAgent")) ?: return emptyList()
         val arr = JSONArray(raw)
         val out = ArrayList<OnlineSubtitleItem>(arr.length())
@@ -232,7 +490,8 @@ object OnlineSubtitleEngine {
                     languageCode = iso,
                     downloadUrl = dlUrl,
                     sourceSite = siteName,
-                    sizeLabel = fmt
+                    sizeLabel = fmt,
+                    matchReason = if (isHashMatch) "Exact Hash Match" else ""
                 )
             )
         }
@@ -263,7 +522,8 @@ object OnlineSubtitleEngine {
         }
         return out
     }
-        private fun parseGenericJsonSubtitles(urlStr: String, siteName: String): List<OnlineSubtitleItem> {
+
+    private fun parseGenericJsonSubtitles(urlStr: String, siteName: String): List<OnlineSubtitleItem> {
         val raw = fetchJsonString(urlStr) ?: return emptyList()
         val trimmed = raw.trim()
         val arr = when {
@@ -370,7 +630,7 @@ object OnlineSubtitleEngine {
             .replace(Regex("(\\d{2}:\\d{2}:\\d{2})\\.(\\d{3})"), "$1,$2")
             .trim()
     }
-        private fun extractSubtitleBytes(bytes: ByteArray, url: String): ByteArray {
+    private fun extractSubtitleBytes(bytes: ByteArray, url: String): ByteArray {
         if (bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()) {
             return runCatching {
                 GZIPInputStream(bytes.inputStream()).use { it.readBytes() }
@@ -461,7 +721,8 @@ object OnlineSubtitleEngine {
             null
         }
     }
-        private fun translateChunkOnline(text: String, targetLang: String): String? {
+
+    private fun translateChunkOnline(text: String, targetLang: String): String? {
         val encoded = URLEncoder.encode(text, "UTF-8")
         val urlStr = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$encoded"
         val raw = fetchJsonString(urlStr) ?: return null
