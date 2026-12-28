@@ -173,14 +173,14 @@ class RinoxPlayerEngine(private val context: Context) {
             .setAllowedVideoJoiningTimeMs(5000L)
 
         val lowRam = isLowMemoryDevice()
-        val minBufMs = if (lowRam) 8_000 else 15_000
-        val maxBufMs = if (lowRam) 25_000 else 50_000
-        val playbackStartMs = if (smoothPerformanceMode) 1_000 else 650
-        val rebufferMs = if (smoothPerformanceMode) 2_000 else 1_400
+        val minBufMs = if (lowRam) 6_000 else 12_000
+        val maxBufMs = if (lowRam) 20_000 else 45_000
+        val playbackStartMs = 150
+        val rebufferMs = 250
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
-            .setBackBuffer(15_000, true)
+            .setBackBuffer(20_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -195,6 +195,24 @@ class RinoxPlayerEngine(private val context: Context) {
                 .setExceedAudioConstraintsIfNecessary(true)
                 .setExceedRendererCapabilitiesIfNecessary(true)
                 .build()
+        }
+        trackSelector = selector
+
+        val audioAttrs = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        val player = ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(selector)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttrs, true)
+            .setHandleAudioBecomingNoisy(pauseOnHeadphoneUnplug)
+            .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+            .build()
+
         }
         trackSelector = selector
 
@@ -255,7 +273,7 @@ class RinoxPlayerEngine(private val context: Context) {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     ioRecoveryAttempts = 0
-                    player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+                    player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
                 }
