@@ -175,7 +175,8 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
-        fun buildPlayer(
+
+    fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
         pauseOnHeadphoneUnplug: Boolean = true,
@@ -312,8 +313,9 @@ class RinoxPlayerEngine(private val context: Context) {
 
         exoPlayer = player
         return player
-        }
-            fun prepareMedia(
+    }
+
+    fun prepareMedia(
         uri: Uri,
         videoPath: String,
         startPositionMs: Long,
@@ -462,4 +464,4 @@ class RinoxPlayerEngine(private val context: Context) {
     fun getSubtitleTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_TEXT)
 
     fun getTracks(trackType: @C.TrackType Int): List<TrackInfoItem> {
-        val player = exoPlayer ?: retur
+        val player = exoPlayer ?: return emptyList()
