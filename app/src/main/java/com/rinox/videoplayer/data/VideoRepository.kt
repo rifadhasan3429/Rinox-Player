@@ -652,3 +652,180 @@ class VideoRepository(private val context: Context) {
         }
         BatchOperationResult(succeededCount = ok, failedCount = fail)
     }
+    suspend fun renameFolder(folder: VideoFolder, newFolderName: String): Boolean = withContext(Dispatchers.IO) {
+        val cleanName = newFolderName.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        if (cleanName.isEmpty()) return@withContext false
+        val oldDir = File(folder.path)
+        if (!oldDir.exists() || !oldDir.isDirectory) return@withContext false
+        val newDir = File(oldDir.parentFile, cleanName)
+        if (newDir.exists()) return@withContext false
+
+        try {
+            if (oldDir.renameTo(newDir)) {
+                val pathsToScan = mutableListOf(oldDir.absolutePath, newDir.absolutePath)
+                folder.videos.forEach { vid ->
+                    val oldVidFile = File(vid.path)
+                    val newVidFile = File(newDir, oldVidFile.name)
+                    pathsToScan.add(vid.path)
+                    pathsToScan.add(newVidFile.absolutePath)
+                    try {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Video.Media.DATA, newVidFile.absolutePath)
+                        }
+                        context.contentResolver.update(vid.uri, values, null, null)
+                    } catch (_: Exception) {}
+                }
+                MediaScannerConnection.scanFile(context, pathsToScan.toTypedArray(), null, null)
+                return@withContext true
+            }
+        } catch (_: Exception) {}
+        false
+    }
+
+    suspend fun copyFolderTo(folder: VideoFolder, targetParentDir: File): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val destFolder = File(targetParentDir, folder.name)
+            if (!destFolder.exists()) destFolder.mkdirs()
+            var allOk = true
+            folder.videos.forEach { vid ->
+                if (!copyVideoToFolder(vid, destFolder)) allOk = false
+            }
+            allOk
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun moveFolderTo(folder: VideoFolder, targetParentDir: File): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val srcDir = File(folder.path)
+            if (srcDir.parentFile?.absolutePath == targetParentDir.absolutePath) return@withContext false
+            val destFolder = File(targetParentDir, folder.name)
+            if (!destFolder.exists()) destFolder.mkdirs()
+            var allOk = true
+            folder.videos.forEach { vid ->
+                if (!moveVideoToFolder(vid, destFolder)) allOk = false
+            }
+            if (srcDir.listFiles()?.isEmpty() == true) {
+                srcDir.delete()
+            }
+            allOk
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun deleteFolder(folder: VideoFolder): Boolean = withContext(Dispatchers.IO) {
+        try {
+            var allOk = true
+            folder.videos.forEach { vid ->
+                if (!deleteVideo(vid)) allOk = false
+            }
+            val dir = File(folder.path)
+            if (dir.exists() && (dir.listFiles()?.isEmpty() == true)) {
+                dir.delete()
+            }
+            allOk
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun moveToPrivateVault(video: VideoItem): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val srcFile = File(video.path)
+            if (!srcFile.exists()) return@withContext false
+
+            val safeName = "${System.currentTimeMillis()}_${srcFile.name}"
+            val destFile = File(privateDir, safeName)
+
+            FileInputStream(srcFile).use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 65536)
+                }
+            }
+
+            if (destFile.exists() && destFile.length() == srcFile.length()) {
+                val metaFile = File(privateDir, "$safeName.meta")
+                metaFile.writeText("${video.path}\n${video.displayName}\n${video.durationMs}\n${video.width}\n${video.height}")
+
+                srcFile.delete()
+                try {
+                    context.contentResolver.delete(video.uri, null, null)
+                } catch (_: Exception) {}
+                MediaScannerConnection.scanFile(context, arrayOf(video.path), null, null)
+                return@withContext true
+            }
+        } catch (_: Exception) {}
+        false
+    }
+
+    suspend fun loadPrivateVideos(): List<VideoItem> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<VideoItem>()
+        val files = privateDir.listFiles() ?: return@withContext emptyList()
+        files.filter { !it.name.endsWith(".meta") && it.isFile }.forEachIndexed { idx, file ->
+            val metaFile = File(privateDir, "${file.name}.meta")
+            val metaLines = if (metaFile.exists()) metaFile.readLines() else emptyList()
+            val origName = metaLines.getOrNull(1) ?: file.name.substringAfter("_")
+            val dur = metaLines.getOrNull(2)?.toLongOrNull() ?: 0L
+            val w = metaLines.getOrNull(3)?.toIntOrNull() ?: 1920
+            val h = metaLines.getOrNull(4)?.toIntOrNull() ?: 1080
+
+            list.add(
+                VideoItem(
+                    id = -1000L - idx,
+                    title = origName.substringBeforeLast('.'),
+                    displayName = origName,
+                    path = file.absolutePath,
+                    uri = Uri.fromFile(file),
+                    folderName = "Privacy Vault",
+                    folderPath = privateDir.absolutePath,
+                    durationMs = dur,
+                    sizeBytes = file.length(),
+                    width = w,
+                    height = h,
+                    dateAddedSec = file.lastModified() / 1000L,
+                    mimeType = "video/mp4",
+                    isWatched = false,
+                    isPrivate = true
+                )
+            )
+        }
+        list.sortedByDescending { it.dateAddedSec }
+    }
+
+    suspend fun unhideFromPrivateVault(video: VideoItem): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val vaultFile = File(video.path)
+            if (!vaultFile.exists()) return@withContext false
+
+            val metaFile = File(privateDir, "${vaultFile.name}.meta")
+            val metaLines = if (metaFile.exists()) metaFile.readLines() else emptyList()
+            val origPath = metaLines.getOrNull(0)
+
+            val destFile = if (!origPath.isNullOrEmpty()) {
+                val target = File(origPath)
+                target.parentFile?.mkdirs()
+                if (target.exists()) File(target.parentFile, "Restored_${target.name}") else target
+            } else {
+                val moviesDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES)
+                moviesDir.mkdirs()
+                File(moviesDir, video.displayName)
+            }
+
+            FileInputStream(vaultFile).use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, bufferSize = 65536)
+                }
+            }
+
+            if (destFile.exists()) {
+                vaultFile.delete()
+                if (metaFile.exists()) metaFile.delete()
+                MediaScannerConnection.scanFile(context, arrayOf(destFile.absolutePath), null, null)
+                return@withContext true
+            }
+        } catch (_: Exception) {}
+        false
+    }
+}
