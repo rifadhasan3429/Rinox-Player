@@ -41,8 +41,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -50,6 +52,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -62,6 +66,8 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,7 +89,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
-
 class MainActivity : ComponentActivity() {
 
     private var isInPipModeState by mutableStateOf(false)
@@ -207,7 +212,7 @@ fun RinoxAppContent(
         ),
         label = "shimmer"
     )
-        var viewMode by remember {
+    var viewMode by remember {
         mutableStateOf(
             try {
                 BrowserViewMode.valueOf(settingsManager.getSavedViewModeName())
@@ -259,16 +264,23 @@ fun RinoxAppContent(
     var isLoading by remember { mutableStateOf(false) }
     var isManualRefreshing by remember { mutableStateOf(false) }
     var initialSyncDone by remember { mutableStateOf(false) }
-        var isSelectionMode by remember { mutableStateOf(false) }
+
+    var isSelectionMode by remember { mutableStateOf(false) }
     var selectedVideoPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var selectedFolderPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBatchDeleteDialog by remember { mutableStateOf(false) }
-
+    var batchCopyVideos by remember { mutableStateOf<List<VideoItem>?>(null) }
+    var batchMoveVideos by remember { mutableStateOf<List<VideoItem>?>(null) }
+    var batchCopyFolders by remember { mutableStateOf<List<VideoFolder>?>(null) }
+    var batchMoveFolders by remember { mutableStateOf<List<VideoFolder>?>(null) }
+    var batchProgressText by remember { mutableStateOf<String?>(null) }
+    var activeBatchJob by remember { mutableStateOf<Job?>(null) }
     var activePlaylist by remember { mutableStateOf<List<VideoItem>?>(null) }
     var activeIndex by remember { mutableIntStateOf(0) }
 
     var isPrivacyUnlocked by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
+    var pinUnlockError by remember { mutableStateOf<String?>(null) }
     var videoToRename by remember { mutableStateOf<VideoItem?>(null) }
     var videoToCopy by remember { mutableStateOf<VideoItem?>(null) }
     var videoToMove by remember { mutableStateOf<VideoItem?>(null) }
@@ -286,6 +298,15 @@ fun RinoxAppContent(
         isSelectionMode = false
         selectedVideoPaths = emptySet()
         selectedFolderPaths = emptySet()
+    }
+
+    fun formatBatchSummary(actionLabel: String, res: BatchOperationResult): String {
+        return when {
+            res.cancelled -> "$actionLabel cancelled (${res.succeededCount} done)"
+            res.failedCount == 0 -> "$actionLabel ${res.succeededCount} item(s)"
+            res.succeededCount == 0 -> "$actionLabel failed (${res.failedCount} item(s))"
+            else -> "$actionLabel: ${res.succeededCount} succeeded, ${res.failedCount} failed"
+        }
     }
 
     fun applyInMemorySort() {
@@ -310,7 +331,6 @@ fun RinoxAppContent(
             openedFolder = sortedFlds.find { it.path == openedFolder?.path }
         }
     }
-
     fun refreshMedia(silent: Boolean = false, userPullRefresh: Boolean = false) {
         if (!hasPermission) return
         scope.launch {
@@ -343,13 +363,23 @@ fun RinoxAppContent(
                 openedFolder = loadedFolders.find { it.path == openedFolder?.path }
             }
             privateVideos = repository.loadPrivateVideos()
+            if (isSelectionMode) {
+                val validVidPaths = (loadedVideos + privateVideos).map { it.path }.toSet()
+                val validFolderPaths = loadedFolders.map { it.path }.toSet()
+                selectedVideoPaths = selectedVideoPaths.intersect(validVidPaths)
+                selectedFolderPaths = selectedFolderPaths.intersect(validFolderPaths)
+                if (selectedVideoPaths.isEmpty() && selectedFolderPaths.isEmpty()) {
+                    isSelectionMode = false
+                }
+            }
             initialSyncDone = true
             if (userPullRefresh) delay(350L)
             isLoading = false
             isManualRefreshing = false
         }
     }
-        val mediaDeleteLauncher = rememberLauncherForActivityResult(
+
+    val mediaDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
@@ -358,7 +388,6 @@ fun RinoxAppContent(
             refreshMedia(silent = true)
         }
     }
-
     val pullRefreshConnection = remember {
         var accumulatedPull = 0f
         object : NestedScrollConnection {
@@ -382,31 +411,37 @@ fun RinoxAppContent(
     }
 
     fun performBatchDelete(videosToRemove: List<VideoItem>) {
-        if (videosToRemove.isEmpty()) return
-        scope.launch {
-            val remaining = repository.deleteMultipleVideos(videosToRemove)
-            if (remaining.isEmpty()) {
-                Toast.makeText(context, "Deleted ${videosToRemove.size} item(s)", Toast.LENGTH_SHORT).show()
-                clearSelection()
-                refreshMedia(silent = true)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                try {
-                    val uris = remaining.map { it.uri }
-                    val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, uris)
-                    mediaDeleteLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
-                } catch (_: Exception) {
-                    Toast.makeText(context, "Some files could not be deleted", Toast.LENGTH_SHORT).show()
+        if (videosToRemove.isEmpty() || activeBatchJob?.isActive == true) return
+        activeBatchJob = scope.launch {
+            batchProgressText = "Deleting ${videosToRemove.size} item(s)..."
+            try {
+                val remaining = repository.deleteMultipleVideos(videosToRemove)
+                if (remaining.isEmpty()) {
+                    Toast.makeText(context, "Deleted ${videosToRemove.size} item(s)", Toast.LENGTH_SHORT).show()
+                    clearSelection()
+                    refreshMedia(silent = true)
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    try {
+                        val uris = remaining.map { it.uri }
+                        val pendingIntent = MediaStore.createDeleteRequest(context.contentResolver, uris)
+                        mediaDeleteLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "Some files could not be deleted", Toast.LENGTH_SHORT).show()
+                        clearSelection()
+                        refreshMedia(silent = true)
+                    }
+                } else {
+                    val deletedCount = videosToRemove.size - remaining.size
+                    Toast.makeText(context, "Deleted $deletedCount, failed ${remaining.size}", Toast.LENGTH_SHORT).show()
                     clearSelection()
                     refreshMedia(silent = true)
                 }
-            } else {
-                Toast.makeText(context, "Deleted with partial errors", Toast.LENGTH_SHORT).show()
-                clearSelection()
-                refreshMedia(silent = true)
+            } finally {
+                batchProgressText = null
             }
         }
     }
-        DisposableEffect(hasPermission, lifecycleOwner) {
+    DisposableEffect(hasPermission, lifecycleOwner) {
         var debounceJob: Job? = null
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
@@ -464,8 +499,8 @@ fun RinoxAppContent(
             } catch (_: Exception) {}
             lifecycleOwner.lifecycle.removeObserver(lifeObserver)
         }
-        }
-            LaunchedEffect(initialExternalUri) {
+    }
+    LaunchedEffect(initialExternalUri) {
         if (initialExternalUri != null) {
             val extItem = VideoItem(
                 id = -1L,
@@ -514,7 +549,8 @@ fun RinoxAppContent(
         )
         return
     }
-        BackHandler(enabled = isSelectionMode || openedFolder != null || isSearchActive || activeScreen != 0) {
+
+    BackHandler(enabled = isSelectionMode || openedFolder != null || isSearchActive || activeScreen != 0) {
         when {
             isSelectionMode -> clearSelection()
             isSearchActive -> {
@@ -549,6 +585,7 @@ fun RinoxAppContent(
                 fontSize = 14.sp
             )
             Spacer(modifier = Modifier.height(20.dp))
+
             Button(
                 onClick = {
                     val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -583,7 +620,8 @@ fun RinoxAppContent(
         )
         return
     }
-        val textColor = if (isDark) Color.White else Color(0xFF111318)
+
+    val textColor = if (isDark) Color.White else Color(0xFF111318)
     val subTextColor = if (isDark) Color(0xFF9AA3B2) else Color(0xFF5A6270)
     val chipBg = if (isDark) DarkCard else Color(0xFFEBF0F5)
     val dialogBg = if (isDark) DarkCard else Color.White
@@ -601,6 +639,273 @@ fun RinoxAppContent(
     val isShowingVideosList = openedFolder != null || viewMode == BrowserViewMode.FILES || query.isNotEmpty()
     val totalSelectedCount = selectedVideoPaths.size + selectedFolderPaths.size
 
+    val selectedVideosList = remember(selectedVideoPaths, privateVideos, filteredVideos, allVideos, activeScreen) {
+        val pool = if (activeScreen == 1) privateVideos else (filteredVideos + allVideos).distinctBy { it.path }
+        pool.filter { selectedVideoPaths.contains(it.path) }
+    }
+    val selectedFoldersList = remember(selectedFolderPaths, filteredFolders, folders) {
+        val pool = (filteredFolders + folders).distinctBy { it.path }
+        pool.filter { selectedFolderPaths.contains(it.path) }
+    }
+
+    val allCurrentSelected = remember(
+        activeScreen, isShowingVideosList, privateVideos, filteredVideos, filteredFolders,
+        selectedVideoPaths, selectedFolderPaths
+    ) {
+        when {
+            activeScreen == 1 -> privateVideos.isNotEmpty() && selectedVideoPaths.size == privateVideos.size
+            isShowingVideosList -> filteredVideos.isNotEmpty() && selectedVideoPaths.size == filteredVideos.size
+            else -> filteredFolders.isNotEmpty() && selectedFolderPaths.size == filteredFolders.size
+        }
+    }
+
+    val selectionActions: List<SelectionBarAction> = remember(
+        activeScreen, isShowingVideosList, selectedVideosList, selectedFoldersList,
+        allCurrentSelected, privateVideos, filteredVideos, filteredFolders, folders
+    ) {
+        val toggleSelectAllAction = SelectionBarAction(
+            label = if (allCurrentSelected) "Unselect" else "Select All",
+            icon = if (allCurrentSelected) Icons.Rounded.Deselect else Icons.Rounded.SelectAll,
+            enabled = true,
+            onClick = {
+                if (activeScreen == 1) {
+                    val allPaths = privateVideos.map { it.path }.toSet()
+                    selectedVideoPaths = if (allCurrentSelected) emptySet() else allPaths
+                } else if (isShowingVideosList) {
+                    val allPaths = filteredVideos.map { it.path }.toSet()
+                    selectedVideoPaths = if (allCurrentSelected) emptySet() else allPaths
+                } else {
+                    val allPaths = filteredFolders.map { it.path }.toSet()
+                    selectedFolderPaths = if (allCurrentSelected) emptySet() else allPaths
+                }
+            }
+        )
+
+        if (activeScreen == 1) {
+            val singleVid = selectedVideosList.singleOrNull()
+            listOf(
+                toggleSelectAllAction,
+                SelectionBarAction(
+                    label = "Play",
+                    icon = Icons.Rounded.PlayArrow,
+                    enabled = selectedVideosList.isNotEmpty(),
+                    onClick = {
+                        if (selectedVideosList.isNotEmpty()) {
+                            activePlaylist = selectedVideosList
+                            activeIndex = 0
+                            clearSelection()
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Unhide",
+                    icon = Icons.Rounded.LockOpen,
+                    enabled = selectedVideosList.isNotEmpty(),
+                    onClick = {
+                        val targets = selectedVideosList
+                        if (targets.isNotEmpty() && activeBatchJob?.isActive != true) {
+                            activeBatchJob = scope.launch {
+                                batchProgressText = "Restoring 0/${targets.size}..."
+                                try {
+                                    val res = repository.unhideMultipleFromPrivateVault(targets) { done, total ->
+                                        batchProgressText = "Restoring $done/$total..."
+                                    }
+                                    Toast.makeText(context, formatBatchSummary("Restored", res), Toast.LENGTH_SHORT).show()
+                                    clearSelection()
+                                    refreshMedia(silent = true)
+                                } finally {
+                                    batchProgressText = null
+                                }
+                            }
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Rename",
+                    icon = Icons.Rounded.Edit,
+                    enabled = singleVid != null,
+                    onClick = { if (singleVid != null) videoToRename = singleVid }
+                ),
+                SelectionBarAction(
+                    label = "Info",
+                    icon = Icons.Rounded.Info,
+                    enabled = singleVid != null,
+                    onClick = { if (singleVid != null) videoProperties = singleVid }
+                ),
+                SelectionBarAction(
+                    label = "Delete",
+                    icon = Icons.Rounded.Delete,
+                    enabled = selectedVideosList.isNotEmpty(),
+                    isDestructive = true,
+                    onClick = { showBatchDeleteDialog = true }
+                )
+            )
+        } else if (isShowingVideosList) {
+            val singleVid = selectedVideosList.singleOrNull()
+            listOf(
+                toggleSelectAllAction,
+                SelectionBarAction(
+                    label = "Play",
+                    icon = Icons.Rounded.PlayArrow,
+                    enabled = selectedVideosList.isNotEmpty(),
+                    onClick = {
+                        if (selectedVideosList.isNotEmpty()) {
+                            activePlaylist = selectedVideosList
+                            activeIndex = 0
+                            clearSelection()
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Copy",
+                    icon = Icons.Rounded.ContentCopy,
+                    enabled = selectedVideosList.isNotEmpty(),
+                    onClick = {
+                        val targets = selectedVideosList
+                        if (targets.isNotEmpty()) {
+                            scope.launch {
+                                availableTargetDirs = repository.getAvailableTargetFolders(folders)
+                                batchCopyVideos = targets
+                            }
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Move",
+                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                    enabled = selectedVideosList.isNotEmpty(),
+                    onClick = {
+                        val targets = selectedVideosList
+                        if (targets.isNotEmpty()) {
+                            scope.launch {
+                                availableTargetDirs = repository.getAvailableTargetFolders(folders)
+                                batchMoveVideos = targets
+                            }
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Privacy",
+                    icon = Icons.Rounded.Lock,
+                    enabled = selectedVideosList.isNotEmpty(),
+                    onClick = {
+                        val targets = selectedVideosList
+                        if (targets.isNotEmpty() && activeBatchJob?.isActive != true) {
+                            activeBatchJob = scope.launch {
+                                batchProgressText = "Moving to Vault 0/${targets.size}..."
+                                try {
+                                    val res = repository.moveMultipleToPrivateVault(targets) { done, total ->
+                                        batchProgressText = "Moving to Vault $done/$total..."
+                                    }
+                                    Toast.makeText(context, formatBatchSummary("Moved to Privacy Vault", res), Toast.LENGTH_SHORT).show()
+                                    clearSelection()
+                                    refreshMedia(silent = true)
+                                } finally {
+                                    batchProgressText = null
+                                }
+                            }
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Rename",
+                    icon = Icons.Rounded.Edit,
+                    enabled = singleVid != null,
+                    onClick = { if (singleVid != null) videoToRename = singleVid }
+                ),
+                SelectionBarAction(
+                    label = "Info",
+                    icon = Icons.Rounded.Info,
+                    enabled = singleVid != null,
+                    onClick = { if (singleVid != null) videoProperties = singleVid }
+                ),
+                SelectionBarAction(
+                    label = "Delete",
+                    icon = Icons.Rounded.Delete,
+                    enabled = selectedVideosList.isNotEmpty(),
+                    isDestructive = true,
+                    onClick = { showBatchDeleteDialog = true }
+                )
+            )
+        } else {
+            val singleFolder = selectedFoldersList.singleOrNull()
+            val allFolderVideos = selectedFoldersList.flatMap { it.videos }
+            listOf(
+                toggleSelectAllAction,
+                SelectionBarAction(
+                    label = "Play All",
+                    icon = Icons.Rounded.PlayArrow,
+                    enabled = allFolderVideos.isNotEmpty(),
+                    onClick = {
+                        if (allFolderVideos.isNotEmpty()) {
+                            activePlaylist = allFolderVideos
+                            activeIndex = 0
+                            clearSelection()
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Copy",
+                    icon = Icons.Rounded.ContentCopy,
+                    enabled = selectedFoldersList.isNotEmpty(),
+                    onClick = {
+                        val targets = selectedFoldersList
+                        if (targets.isNotEmpty()) {
+                            scope.launch {
+                                availableTargetDirs = repository.getAvailableTargetFolders(folders)
+                                batchCopyFolders = targets
+                            }
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Move",
+                    icon = Icons.AutoMirrored.Rounded.DriveFileMove,
+                    enabled = selectedFoldersList.isNotEmpty(),
+                    onClick = {
+                        val targets = selectedFoldersList
+                        if (targets.isNotEmpty()) {
+                            scope.launch {
+                                availableTargetDirs = repository.getAvailableTargetFolders(folders)
+                                batchMoveFolders = targets
+                            }
+                        }
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Hide",
+                    icon = Icons.Rounded.VisibilityOff,
+                    enabled = selectedFoldersList.isNotEmpty(),
+                    onClick = {
+                        val paths = selectedFoldersList.map { it.path }
+                        val hiddenCount = settingsManager.hideFoldersBatch(paths)
+                        Toast.makeText(context, "Hidden $hiddenCount folder(s)", Toast.LENGTH_SHORT).show()
+                        clearSelection()
+                        refreshMedia(silent = true)
+                    }
+                ),
+                SelectionBarAction(
+                    label = "Rename",
+                    icon = Icons.Rounded.Edit,
+                    enabled = singleFolder != null,
+                    onClick = { if (singleFolder != null) folderToRename = singleFolder }
+                ),
+                SelectionBarAction(
+                    label = "Info",
+                    icon = Icons.Rounded.Info,
+                    enabled = singleFolder != null,
+                    onClick = { if (singleFolder != null) folderProperties = singleFolder }
+                ),
+                SelectionBarAction(
+                    label = "Delete",
+                    icon = Icons.Rounded.Delete,
+                    enabled = selectedFoldersList.isNotEmpty(),
+                    isDestructive = true,
+                    onClick = { showBatchDeleteDialog = true }
+                )
+            )
+        }
+    }
     Scaffold(
         containerColor = if (isDark) DarkBg else LightBg,
         topBar = {
@@ -632,34 +937,30 @@ fun RinoxAppContent(
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(
+                        TextButton(
                             onClick = {
                                 if (activeScreen == 1) {
                                     val allPaths = privateVideos.map { it.path }.toSet()
-                                    selectedVideoPaths = if (selectedVideoPaths.size == allPaths.size) emptySet() else allPaths
+                                    selectedVideoPaths = if (allCurrentSelected) emptySet() else allPaths
                                 } else if (isShowingVideosList) {
                                     val allPaths = filteredVideos.map { it.path }.toSet()
-                                    selectedVideoPaths = if (selectedVideoPaths.size == allPaths.size) emptySet() else allPaths
+                                    selectedVideoPaths = if (allCurrentSelected) emptySet() else allPaths
                                 } else {
                                     val allPaths = filteredFolders.map { it.path }.toSet()
-                                    selectedFolderPaths = if (selectedFolderPaths.size == allPaths.size) emptySet() else allPaths
+                                    selectedFolderPaths = if (allCurrentSelected) emptySet() else allPaths
                                 }
-                            },
-                            modifier = Modifier.size(36.dp)
+                            }
                         ) {
-                            Icon(Icons.Rounded.SelectAll, contentDescription = "Select All", tint = RinoxBlue, modifier = Modifier.size(21.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                if (totalSelectedCount > 0) showBatchDeleteDialog = true
-                            },
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete Selected", tint = Color(0xFFEF5350), modifier = Modifier.size(21.dp))
+                            Text(
+                                text = if (allCurrentSelected) "Unselect All" else "Select All",
+                                color = RinoxBlue,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 } else if (isSearchActive) {
-                                        Row(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(46.dp)
@@ -710,7 +1011,14 @@ fun RinoxAppContent(
                             IconButton(
                                 onClick = {
                                     clearSelection()
-                                    if (activeScreen == 1) activeScreen = 0 else openedFolder = null
+                                    if (activeScreen == 1) {
+                                        activeScreen = 0
+                                        isPrivacyUnlocked = false
+                                        pinInput = ""
+                                        pinUnlockError = null
+                                    } else {
+                                        openedFolder = null
+                                    }
                                 },
                                 modifier = Modifier.size(36.dp)
                             ) {
@@ -767,7 +1075,7 @@ fun RinoxAppContent(
                                 }
                             }
                         }
-                                                IconButton(onClick = { isSearchActive = true }, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = { isSearchActive = true }, modifier = Modifier.size(34.dp)) {
                             Icon(Icons.Rounded.Search, contentDescription = "Search", tint = textColor, modifier = Modifier.size(20.dp))
                         }
                         IconButton(
@@ -798,7 +1106,12 @@ fun RinoxAppContent(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(chipBg)
-                                    .clickable { activeScreen = 1 }
+                                    .clickable {
+                                        isPrivacyUnlocked = false
+                                        pinInput = ""
+                                        pinUnlockError = null
+                                        activeScreen = 1
+                                    }
                                     .padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -842,6 +1155,15 @@ fun RinoxAppContent(
                 }
             }
         },
+        bottomBar = {
+            if (isSelectionMode) {
+                MultiSelectionActionBar(
+                    actions = selectionActions,
+                    isDark = isDark,
+                    accentColor = RinoxBlue
+                )
+            }
+        },
         floatingActionButton = {
             if (activeScreen == 0 && allVideos.isNotEmpty() && !isSelectionMode) {
                 FloatingActionButton(
@@ -862,14 +1184,35 @@ fun RinoxAppContent(
             }
         }
     ) { innerPadding ->
-                Box(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
                 .nestedScroll(pullRefreshConnection)
         ) {
             if (activeScreen == 1) {
-                if (settings.privacyPin.isNotEmpty() && !isPrivacyUnlocked) {
+                if (settings.privacyPin.isEmpty() && !isPrivacyUnlocked) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        PrivacyPinSetupCard(
+                            title = "Create Privacy Vault PIN",
+                            subtitle = "Set a 4-digit PIN to protect your private videos",
+                            isDark = isDark,
+                            accentColor = RinoxBlue,
+                            onPinConfirmed = { confirmedPin ->
+                                onSettingsUpdated(settings.copy(privacyPin = confirmedPin))
+                                isPrivacyUnlocked = true
+                                Toast.makeText(context, "Privacy PIN set", Toast.LENGTH_SHORT).show()
+                            },
+                            onCancel = {
+                                activeScreen = 0
+                            }
+                        )
+                    }
+                } else if (!isPrivacyUnlocked) {
+                    val unlockFocusRequester = remember { FocusRequester() }
+                    LaunchedEffect(Unit) {
+                        runCatching { unlockFocusRequester.requestFocus() }
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -883,16 +1226,32 @@ fun RinoxAppContent(
                         Spacer(modifier = Modifier.height(12.dp))
                         OutlinedTextField(
                             value = pinInput,
-                            onValueChange = {
-                                pinInput = it
-                                if (it == settings.privacyPin) {
-                                    isPrivacyUnlocked = true
-                                    pinInput = ""
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(4)
+                                pinInput = digits
+                                pinUnlockError = null
+                                if (digits.length == 4) {
+                                    if (digits == settings.privacyPin) {
+                                        isPrivacyUnlocked = true
+                                        pinInput = ""
+                                    } else {
+                                        pinUnlockError = "Incorrect PIN. Try again."
+                                        pinInput = ""
+                                    }
                                 }
                             },
                             singleLine = true,
-                            placeholder = { Text("4-digit PIN") }
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            placeholder = { Text("4-digit PIN") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(unlockFocusRequester)
                         )
+                        if (pinUnlockError != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(pinUnlockError!!, color = Color(0xFFEF5350), fontSize = 12.sp)
+                        }
                     }
                 } else {
                     if (privateVideos.isEmpty()) {
@@ -943,7 +1302,8 @@ fun RinoxAppContent(
                     }
                 }
             } else {
-                                if (isLoading && folders.isEmpty() && allVideos.isEmpty()) {
+
+                if (isLoading && folders.isEmpty() && allVideos.isEmpty()) {
                     CircularProgressIndicator(color = RinoxBlue, modifier = Modifier.align(Alignment.Center))
                 } else if (isShowingVideosList) {
                     if (filteredVideos.isEmpty()) {
@@ -1060,7 +1420,8 @@ fun RinoxAppContent(
                         }
                     }
                 } else {
-                                               if (filteredFolders.isEmpty()) {
+
+                    if (filteredFolders.isEmpty()) {
                         Text("No video folders found", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
                     } else {
                         LazyColumn(
@@ -1154,7 +1515,8 @@ fun RinoxAppContent(
             }
         }
     }
-        if (showBatchDeleteDialog) {
+
+    if (showBatchDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showBatchDeleteDialog = false },
             containerColor = dialogBg,
@@ -1185,12 +1547,146 @@ fun RinoxAppContent(
                         performBatchDelete(allTargetVideos)
                     }
                 }) {
-                    Text("Delete All", color = Color(0xFFEF5350), fontWeight = FontWeight.Bold)
+                    Text("OK", color = Color(0xFFEF5350), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showBatchDeleteDialog = false }) {
                     Text("Cancel", color = Color.Gray)
+                }
+            }
+        )
+    }
+
+    batchCopyVideos?.let { targets ->
+        TargetFolderPickerDialog(
+            title = "Copy ${targets.size} Video(s) to...",
+            folders = availableTargetDirs,
+            isDark = isDark,
+            accentColor = RinoxBlue,
+            onDismiss = { batchCopyVideos = null },
+            onSelectFolder = { targetDir ->
+                batchCopyVideos = null
+                if (activeBatchJob?.isActive != true) {
+                    activeBatchJob = scope.launch {
+                        batchProgressText = "Copying 0/${targets.size}..."
+                        try {
+                            val res = repository.copyMultipleVideos(targets, targetDir) { done, total ->
+                                batchProgressText = "Copying $done/$total..."
+                            }
+                            Toast.makeText(context, formatBatchSummary("Copied", res), Toast.LENGTH_SHORT).show()
+                            clearSelection()
+                            refreshMedia(silent = true)
+                        } finally {
+                            batchProgressText = null
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    batchMoveVideos?.let { targets ->
+        TargetFolderPickerDialog(
+            title = "Move ${targets.size} Video(s) to...",
+            folders = availableTargetDirs,
+            isDark = isDark,
+            accentColor = RinoxBlue,
+            onDismiss = { batchMoveVideos = null },
+            onSelectFolder = { targetDir ->
+                batchMoveVideos = null
+                if (activeBatchJob?.isActive != true) {
+                    activeBatchJob = scope.launch {
+                        batchProgressText = "Moving 0/${targets.size}..."
+                        try {
+                            val res = repository.moveMultipleVideos(targets, targetDir) { done, total ->
+                                batchProgressText = "Moving $done/$total..."
+                            }
+                            Toast.makeText(context, formatBatchSummary("Moved", res), Toast.LENGTH_SHORT).show()
+                            clearSelection()
+                            refreshMedia(silent = true)
+                        } finally {
+                            batchProgressText = null
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    batchCopyFolders?.let { targets ->
+        TargetFolderPickerDialog(
+            title = "Copy ${targets.size} Folder(s) to...",
+            folders = availableTargetDirs,
+            isDark = isDark,
+            accentColor = RinoxBlue,
+            onDismiss = { batchCopyFolders = null },
+            onSelectFolder = { targetDir ->
+                batchCopyFolders = null
+                if (activeBatchJob?.isActive != true) {
+                    activeBatchJob = scope.launch {
+                        batchProgressText = "Copying folders 0/${targets.size}..."
+                        try {
+                            val res = repository.copyMultipleFolders(targets, targetDir) { done, total ->
+                                batchProgressText = "Copying folders $done/$total..."
+                            }
+                            Toast.makeText(context, formatBatchSummary("Copied folders", res), Toast.LENGTH_SHORT).show()
+                            clearSelection()
+                            refreshMedia(silent = true)
+                        } finally {
+                            batchProgressText = null
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    batchMoveFolders?.let { targets ->
+        TargetFolderPickerDialog(
+            title = "Move ${targets.size} Folder(s) to...",
+            folders = availableTargetDirs,
+            isDark = isDark,
+            accentColor = RinoxBlue,
+            onDismiss = { batchMoveFolders = null },
+            onSelectFolder = { targetDir ->
+                batchMoveFolders = null
+                if (activeBatchJob?.isActive != true) {
+                    activeBatchJob = scope.launch {
+                        batchProgressText = "Moving folders 0/${targets.size}..."
+                        try {
+                            val res = repository.moveMultipleFolders(targets, targetDir) { done, total ->
+                                batchProgressText = "Moving folders $done/$total..."
+                            }
+                            Toast.makeText(context, formatBatchSummary("Moved folders", res), Toast.LENGTH_SHORT).show()
+                            clearSelection()
+                            refreshMedia(silent = true)
+                        } finally {
+                            batchProgressText = null
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    batchProgressText?.let { progressMsg ->
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = dialogBg,
+            title = { Text("Processing Selection", color = textColor, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator(color = RinoxBlue, strokeWidth = 2.5.dp, modifier = Modifier.size(20.dp))
+                    Text(progressMsg, color = subTextColor, fontSize = 13.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    activeBatchJob?.cancel()
+                    batchProgressText = null
+                }) {
+                    Text("Cancel", color = Color(0xFFEF5350))
                 }
             }
         )
@@ -1304,7 +1800,8 @@ fun RinoxAppContent(
             }
         )
     }
-        videoToRename?.let { vid ->
+
+    videoToRename?.let { vid ->
         RenameItemDialog(
             title = "Rename Video",
             initialName = File(vid.path).nameWithoutExtension,
@@ -1315,6 +1812,7 @@ fun RinoxAppContent(
                 scope.launch {
                     if (repository.renameVideo(vid, newName)) {
                         Toast.makeText(context, "Renamed successfully", Toast.LENGTH_SHORT).show()
+                        clearSelection()
                         refreshMedia(silent = true)
                     } else {
                         Toast.makeText(context, "Rename failed", Toast.LENGTH_SHORT).show()
@@ -1413,6 +1911,7 @@ fun RinoxAppContent(
                 scope.launch {
                     if (repository.renameFolder(fld, newName)) {
                         Toast.makeText(context, "Folder renamed", Toast.LENGTH_SHORT).show()
+                        clearSelection()
                         refreshMedia(silent = true)
                     } else {
                         Toast.makeText(context, "Folder rename failed", Toast.LENGTH_SHORT).show()
