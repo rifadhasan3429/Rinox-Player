@@ -1131,6 +1131,7 @@ fun MultiSelectionActionBar(
         }
     }
 }
+
 @Composable
 fun PrivacyPinCard(
     title: String,
@@ -1156,6 +1157,7 @@ fun PrivacyPinCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
+            .imePadding()
             .padding(horizontal = 24.dp),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = cardBg),
@@ -1165,12 +1167,12 @@ fun PrivacyPinCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 22.dp, vertical = 26.dp),
+                .padding(horizontal = 20.dp, vertical = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
                 modifier = Modifier
-                    .size(58.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(accentColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
@@ -1179,24 +1181,24 @@ fun PrivacyPinCard(
                     imageVector = Icons.Rounded.Lock,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = title,
                 color = textColor,
-                fontSize = 19.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
                 color = subColor,
-                fontSize = 12.5.sp,
+                fontSize = 12.sp,
                 textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 repeat(4) { idx ->
                     val filled = idx < pinValue.length
@@ -1207,20 +1209,20 @@ fun PrivacyPinCard(
                     }
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(
                                 if (filled) accentColor.copy(alpha = 0.14f)
                                 else if (isDark) Color.White.copy(alpha = 0.04f)
                                 else Color(0xFFF4F7FB)
                             )
-                            .border(1.5.dp, slotBorder, RoundedCornerShape(14.dp)),
+                            .border(1.5.dp, slotBorder, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         if (filled) {
                             Box(
                                 modifier = Modifier
-                                    .size(11.dp)
+                                    .size(10.dp)
                                     .clip(CircleShape)
                                     .background(accentColor)
                             )
@@ -1228,7 +1230,7 @@ fun PrivacyPinCard(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             OutlinedTextField(
                 value = pinValue,
                 onValueChange = { raw -> onPinChange(raw.filter { it.isDigit() }.take(4)) },
@@ -1242,11 +1244,11 @@ fun PrivacyPinCard(
                     .focusRequester(focusRequester)
             )
             if (errorMsg != null) {
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(text = errorMsg, color = Color(0xFFEF5350), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
             if (onStartOver != null || onCancel != null) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (onStartOver != null) {
                         TextButton(onClick = onStartOver) {
