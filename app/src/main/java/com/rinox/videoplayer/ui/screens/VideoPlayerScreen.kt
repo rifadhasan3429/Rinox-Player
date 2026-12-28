@@ -1314,28 +1314,30 @@ fun VideoPlayerScreen(
                                     controlsVisible = !controlsVisible
                                 }
                             },
-                            onDoubleTap = { offset ->
-                                if (isLocked) return@onDoubleTap
-                                val widthPx = size.width.toFloat().coerceAtLeast(1f)
-                                val isRightSide = offset.x > widthPx / 2f
-                                val step = if (isRightSide) settings.seekStepSeconds else -settings.seekStepSeconds
-                                accumulatedSeekSec = step
-                                lastTapTimestamp = System.currentTimeMillis()
-                                val targetMs = (currentPosState.longValue + step * 1000L).coerceIn(0L, durationState.longValue)
-                                activePlayer?.seekTo(targetMs)
-                                currentPosState.longValue = targetMs
-                                isTapSeekHud = true
-                                hudText = if (accumulatedSeekSec > 0) "+${accumulatedSeekSec}s" else "${accumulatedSeekSec}s"
-                                scope.launch {
-                                    val snap = lastTapTimestamp
-                                    delay(750L)
-                                    if (lastTapTimestamp == snap) {
-                                        accumulatedSeekSec = 0
-                                        hudText = null
-                                        isTapSeekHud = false
+                                onDoubleTap = { offset ->
+                                if (!isLocked) {
+                                    val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                                    val isRightSide = offset.x > widthPx / 2f
+                                    val step = if (isRightSide) settings.seekStepSeconds else -settings.seekStepSeconds
+                                    accumulatedSeekSec = step
+                                    lastTapTimestamp = System.currentTimeMillis()
+                                    val targetMs = (currentPosState.longValue + step * 1000L).coerceIn(0L, durationState.longValue)
+                                    activePlayer?.seekTo(targetMs)
+                                    currentPosState.longValue = targetMs
+                                    isTapSeekHud = true
+                                    hudText = if (accumulatedSeekSec > 0) "+${accumulatedSeekSec}s" else "${accumulatedSeekSec}s"
+                                    scope.launch {
+                                        val snap = lastTapTimestamp
+                                        delay(750L)
+                                        if (lastTapTimestamp == snap) {
+                                            accumulatedSeekSec = 0
+                                            hudText = null
+                                            isTapSeekHud = false
+                                        }
                                     }
                                 }
                             },
+
                             onLongPress = {
                                 if (!isLocked && activePlayer != null) {
                                     is2xHolding = true
