@@ -69,6 +69,7 @@ class RinoxPlayerEngine(private val context: Context) {
             null
         }
     }
+
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
         val lower = fileNameOrUri.lowercase()
         return when {
@@ -146,6 +147,7 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
+
     fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
@@ -173,15 +175,15 @@ class RinoxPlayerEngine(private val context: Context) {
             .setAllowedVideoJoiningTimeMs(5000L)
 
         val lowRam = isLowMemoryDevice()
-        val minBufMs = if (lowRam) 6_000 else 12_000
-        val maxBufMs = if (lowRam) 20_000 else 45_000
-        val playbackStartMs = 150
-        val rebufferMs = 250
+        val minBufMs = if (lowRam) 2_500 else 3_500
+        val maxBufMs = if (lowRam) 18_000 else 35_000
+        val playbackStartMs = 50
+        val rebufferMs = 100
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
-            .setBackBuffer(20_000, true)
-            .setPrioritizeTimeOverSizeThresholds(true)
+            .setBackBuffer(25_000, true)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
         val selector = DefaultTrackSelector(context).apply {
@@ -209,7 +211,7 @@ class RinoxPlayerEngine(private val context: Context) {
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(pauseOnHeadphoneUnplug)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setSeekParameters(SeekParameters.EXACT)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
@@ -235,7 +237,8 @@ class RinoxPlayerEngine(private val context: Context) {
                 val isIoError = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
 
                 if (isIoError && ioRecoveryAttempts < 3) {
                     ioRecoveryAttempts += 1
@@ -255,7 +258,7 @@ class RinoxPlayerEngine(private val context: Context) {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     ioRecoveryAttempts = 0
-                    player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                    player.setSeekParameters(SeekParameters.EXACT)
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
                 }
@@ -269,6 +272,7 @@ class RinoxPlayerEngine(private val context: Context) {
         exoPlayer = player
         return player
     }
+
     fun prepareMedia(
         uri: Uri,
         videoPath: String,
@@ -358,6 +362,7 @@ class RinoxPlayerEngine(private val context: Context) {
         player.prepare()
         player.playWhenReady = true
     }
+
     fun applySmoothVolume(volumePercent: Int) {
         val player = exoPlayer ?: return
         try {
@@ -477,3 +482,4 @@ class RinoxPlayerEngine(private val context: Context) {
         } catch (_: Exception) {}
     }
 }
+
