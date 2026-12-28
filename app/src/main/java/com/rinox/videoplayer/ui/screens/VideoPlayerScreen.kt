@@ -13,7 +13,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.MediaScannerConnection
-import android.net.BatteryManager
+import android.os.BatteryManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -128,11 +128,11 @@ private enum class ActiveEdgeHud {
     NONE, VOLUME, BRIGHTNESS
 }
 
-private fun buildRealAmoledColorMatrix(): ColorMatrix {
-    val satMatrix = ColorMatrix().apply { setToSaturation(1.30f) }
+private fun createAmoledVividPaint(): android.graphics.Paint {
+    val satMatrix = android.graphics.ColorMatrix().apply { setSaturation(1.30f) }
     val contrast = 1.11f
     val translate = (-0.5f * contrast + 0.5f) * 255f
-    val contrastMatrix = ColorMatrix(
+    val contrastMatrix = android.graphics.ColorMatrix(
         floatArrayOf(
             contrast, 0f, 0f, 0f, translate,
             0f, contrast, 0f, 0f, translate,
@@ -140,9 +140,12 @@ private fun buildRealAmoledColorMatrix(): ColorMatrix {
             0f, 0f, 0f, 1f, 0f
         )
     )
-    satMatrix.timesAssign(contrastMatrix)
-    return satMatrix
+    satMatrix.postConcat(contrastMatrix)
+    return android.graphics.Paint().apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(satMatrix)
+    }
 }
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedVideoSurfaceLayer(
@@ -156,9 +159,7 @@ private fun IsolatedVideoSurfaceLayer(
     isSurfaceDetachedForBg: Boolean,
     onSurfaceReady: (SurfaceView) -> Unit
 ) {
-    val amoledFilter = remember(vividColorEnabled) {
-        if (vividColorEnabled) ColorFilter.colorMatrix(buildRealAmoledColorMatrix()) else null
-    }
+    val vividPaint = remember { createAmoledVividPaint() }
 
     AndroidView(
         factory = { ctx ->
@@ -189,6 +190,11 @@ private fun IsolatedVideoSurfaceLayer(
             val sv = aspectFrame.getChildAt(0) as? SurfaceView
             if (sv != null) {
                 onSurfaceReady(sv)
+                if (vividColorEnabled) {
+                    sv.setLayerType(View.LAYER_TYPE_HARDWARE, vividPaint)
+                } else {
+                    sv.setLayerType(View.LAYER_TYPE_NONE, null)
+                }
                 if (boundPlayer != null && !isSurfaceDetachedForBg) {
                     if (aspectFrame.getTag(Int.MAX_VALUE) !== boundPlayer) {
                         boundPlayer.setVideoSurfaceView(sv)
@@ -207,10 +213,10 @@ private fun IsolatedVideoSurfaceLayer(
                 scaleY = s
                 translationX = panXState.value
                 translationY = panYState.value
-                colorFilter = amoledFilter
             }
     )
 }
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun IsolatedSubtitleLayer(
