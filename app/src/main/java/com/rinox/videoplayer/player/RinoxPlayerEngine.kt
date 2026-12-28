@@ -178,6 +178,24 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
+    fun release() {
+        try {
+            nativeEqualizer?.enabled = false
+            nativeEqualizer?.release()
+            nativeEqualizer = null
+        } catch (_: Exception) {}
+        try {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+            loudnessEnhancer = null
+        } catch (_: Exception) {}
+        try {
+            exoPlayer?.stop()
+            exoPlayer?.release()
+            exoPlayer = null
+        } catch (_: Exception) {}
+    }
+
     fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
@@ -190,7 +208,7 @@ class RinoxPlayerEngine(private val context: Context) {
         onVideoEnded: () -> Unit,
         onTracksChanged: () -> Unit
     ): ExoPlayer {
-        release()
+        this.release()
         activeDecoderMode = decoderMode
 
         val extMode = when (decoderMode) {
@@ -441,19 +459,4 @@ class RinoxPlayerEngine(private val context: Context) {
             val sessionId = player.audioSessionId
             if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
             if (nativeEqualizer == null) {
-                nativeEqualizer = Equalizer(0, sessionId)
-            }
-            if (presetIndex < 0) {
-                nativeEqualizer?.enabled = false
-            } else {
-                nativeEqualizer?.usePreset(presetIndex.toShort())
-                nativeEqualizer?.enabled = true
-            }
-        } catch (_: Exception) {}
-    }
-
-    fun getAudioTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_AUDIO)
-
-    fun getSubtitleTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_TEXT)
-
-    
+ 
