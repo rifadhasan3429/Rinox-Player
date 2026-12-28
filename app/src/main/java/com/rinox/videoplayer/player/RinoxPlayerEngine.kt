@@ -45,27 +45,59 @@ class RinoxPlayerEngine(private val context: Context) {
         private set
     private var ioRecoveryAttempts: Int = 0
     private var openingSkipAttemptIndex: Int = 0
+    private var openingRecoveryInProgress: Boolean = false
     private val openingSkipProbesMs = longArrayOf(3_000L, 6_000L, 10_000L, 15_000L)
 
     fun resetRecoveryState() {
         ioRecoveryAttempts = 0
         openingSkipAttemptIndex = 0
+        openingRecoveryInProgress = false
+        exoPlayer?.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
     }
 
+    /**
+     * Recovery-only seek. This is never used by normal double-tap/seek-bar seeking.
+     *
+     * The player may be in ExoPlayer's error/idle state here, so prepare() is required
+     * after setting the new target. The target is kept inside a conservative opening
+     * window; each failed attempt advances to the next probe and is strictly bounded.
+     */
     fun trySkipDamagedOpeningSegment(knownDurationMs: Long): Long? {
         val player = exoPlayer ?: return null
+        if (openingRecoveryInProgress) return null
         if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
+
+        val safeMax = if (knownDurationMs > 20_000L) {
+            (knownDurationMs / 3L).coerceAtMost(30_000L)
+        } else {
+            0L
+        }
+        if (safeMax <= 2_500L) return null
+
+        // Advance past probes that are outside the safe opening window.
+        while (openingSkipAttemptIndex < openingSkipProbesMs.size &&
+            openingSkipProbesMs[openingSkipAttemptIndex] > safeMax
+        ) {
+            openingSkipAttemptIndex++
+        }
+        if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
+
         val candidatePos = openingSkipProbesMs[openingSkipAttemptIndex]
-        val safeMax = if (knownDurationMs > 20_000L) (knownDurationMs / 3L).coerceAtMost(30_000L) else 0L
-        if (safeMax <= 2_500L || candidatePos > safeMax) return null
-        openingSkipAttemptIndex += 1
+        openingSkipAttemptIndex++
         return try {
+            openingRecoveryInProgress = true
+            // NEXT_SYNC is scoped to this recovery attempt. STATE_READY restores
+            // PREVIOUS_SYNC, which remains the normal interactive seeking policy.
             player.setSeekParameters(SeekParameters.NEXT_SYNC)
             player.seekTo(candidatePos)
-            player.prepare()
             player.playWhenReady = true
+            player.prepare()
             candidatePos
         } catch (_: Exception) {
+            openingRecoveryInProgress = false
+            try {
+                player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+            } catch (_: Exception) {}
             null
         }
     }
@@ -215,6 +247,10 @@ class RinoxPlayerEngine(private val context: Context) {
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
+                // A recovery probe that errors before STATE_READY has failed.
+                // Release the guard so the next bounded probe can be attempted.
+                if (openingRecoveryInProgress) openingRecoveryInProgress = false
+
                 val curPos = player.currentPosition.coerceAtLeast(0L)
                 val effectiveDur = if (player.duration > 0L) player.duration else knownDurationMs
                 val isOpeningCorruptCandidate = curPos < 15_000L && effectiveDur > 20_000L && (
@@ -256,6 +292,8 @@ class RinoxPlayerEngine(private val context: Context) {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     ioRecoveryAttempts = 0
+                    openingRecoveryInProgress = false
+                    // Always restore the low-latency interactive seek policy.
                     player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
@@ -418,64 +456,4 @@ class RinoxPlayerEngine(private val context: Context) {
 
     fun getSubtitleTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_TEXT)
 
-    fun getTracks(trackType: @C.TrackType Int): List<TrackInfoItem> {
-        val player = exoPlayer ?: return emptyList()
-        val result = mutableListOf<TrackInfoItem>()
-        player.currentTracks.groups.forEachIndexed { gIdx, group ->
-            if (group.type == trackType) {
-                for (tIdx in 0 until group.length) {
-                    val format = group.getTrackFormat(tIdx)
-                    val label = formatTrackDisplayName(trackType, result.size + 1, format)
-                    result.add(
-                        TrackInfoItem(
-                            id = "$gIdx-$tIdx",
-                            label = label,
-                            groupIndex = gIdx,
-                            trackIndex = tIdx,
-                            isSelected = group.isTrackSelected(tIdx)
-                        )
-                    )
-                }
-            }
-        }
-        return result
-    }
-
-    fun selectTrack(trackType: @C.TrackType Int, groupIndex: Int, trackIndex: Int) {
-        val player = exoPlayer ?: return
-        val selector = trackSelector ?: return
-        val groups = player.currentTracks.groups
-        if (groupIndex in groups.indices) {
-            val targetGroup = groups[groupIndex].mediaTrackGroup
-            selector.parameters = selector.buildUponParameters()
-                .setTrackTypeDisabled(trackType, false)
-                .setOverrideForType(TrackSelectionOverride(targetGroup, trackIndex))
-                .build()
-        }
-    }
-
-    fun disableTrackType(trackType: @C.TrackType Int) {
-        val selector = trackSelector ?: return
-        selector.parameters = selector.buildUponParameters()
-            .setTrackTypeDisabled(trackType, true)
-            .build()
-    }
-
-    fun release() {
-        try {
-            nativeEqualizer?.enabled = false
-            nativeEqualizer?.release()
-            nativeEqualizer = null
-        } catch (_: Exception) {}
-        try {
-            loudnessEnhancer?.enabled = false
-            loudnessEnhancer?.release()
-            loudnessEnhancer = null
-        } catch (_: Exception) {}
-        try {
-            exoPlayer?.stop()
-            exoPlayer?.release()
-            exoPlayer = null
-        } catch (_: Exception) {}
-    }
-}
+    
