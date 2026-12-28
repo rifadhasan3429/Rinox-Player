@@ -69,7 +69,6 @@ class RinoxPlayerEngine(private val context: Context) {
             null
         }
     }
-
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
         val lower = fileNameOrUri.lowercase()
         return when {
@@ -147,7 +146,6 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
-
     fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
@@ -175,15 +173,15 @@ class RinoxPlayerEngine(private val context: Context) {
             .setAllowedVideoJoiningTimeMs(5000L)
 
         val lowRam = isLowMemoryDevice()
-        val minBufMs = if (lowRam) 2_500 else 3_500
-        val maxBufMs = if (lowRam) 18_000 else 35_000
-        val playbackStartMs = 50
-        val rebufferMs = 100
+        val minBufMs = if (lowRam) 8_000 else 15_000
+        val maxBufMs = if (lowRam) 25_000 else 50_000
+        val playbackStartMs = if (smoothPerformanceMode) 1_000 else 650
+        val rebufferMs = if (smoothPerformanceMode) 2_000 else 1_400
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
-            .setBackBuffer(25_000, true)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(15_000, true)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
         val selector = DefaultTrackSelector(context).apply {
@@ -211,7 +209,7 @@ class RinoxPlayerEngine(private val context: Context) {
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(pauseOnHeadphoneUnplug)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-            .setSeekParameters(SeekParameters.EXACT)
+            .setSeekParameters(SeekParameters.PREVIOUS_SYNC)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
@@ -258,7 +256,7 @@ class RinoxPlayerEngine(private val context: Context) {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     ioRecoveryAttempts = 0
-                    player.setSeekParameters(SeekParameters.EXACT)
+                    player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
                 }
@@ -272,7 +270,6 @@ class RinoxPlayerEngine(private val context: Context) {
         exoPlayer = player
         return player
     }
-
     fun prepareMedia(
         uri: Uri,
         videoPath: String,
@@ -482,4 +479,3 @@ class RinoxPlayerEngine(private val context: Context) {
         } catch (_: Exception) {}
     }
 }
-
