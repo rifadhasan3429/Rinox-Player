@@ -2445,7 +2445,7 @@ fun VideoPlayerScreen(
             var selectedLang by remember { mutableStateOf("all") }
             var isSearching by remember { mutableStateOf(false) }
             var isDownloading by remember { mutableStateOf(false) }
-            var videoIdentity by remember { mutableStateOf(null) }
+            var videoIdentity: VideoIdentity? by remember { mutableStateOf(null) }
 
             LaunchedEffect(currentVideo.path) {
                 videoIdentity = OnlineSubtitleEngine.buildVideoIdentity(
