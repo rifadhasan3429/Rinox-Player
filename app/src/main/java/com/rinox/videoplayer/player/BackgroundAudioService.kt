@@ -38,6 +38,9 @@ class BackgroundAudioService : Service() {
         var onServiceStopPlayback: (() -> Unit)? = null
 
         @Volatile
+        var onServiceStartFailed: (() -> Unit)? = null
+
+        @Volatile
         var isServiceRunning: Boolean = false
 
         fun start(context: Context, title: String): Boolean {
@@ -68,13 +71,20 @@ class BackgroundAudioService : Service() {
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isServiceRunning) {
-                updateNotification(isPlaying)
+                updateNotification(isPlaying || (boundPlayer?.playWhenReady == true))
+            }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (isServiceRunning) {
+                updateNotification(playWhenReady && boundPlayer?.playbackState != Player.STATE_ENDED)
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED && isServiceRunning) {
-                updateNotification(false)
+            if (isServiceRunning) {
+                val wantsPlayback = boundPlayer?.playWhenReady == true && playbackState != Player.STATE_ENDED
+                updateNotification(wantsPlayback)
             }
         }
     }
@@ -114,34 +124,54 @@ class BackgroundAudioService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         attachPlayerAndSession()
+
         when (intent?.action) {
             ACTION_TOGGLE_PLAY -> {
                 val player = activeEngineRef?.exoPlayer
-                if (player != null) {
-                    if (player.isPlaying) {
-                        player.pause()
-                    } else {
-                        player.playWhenReady = true
-                        player.play()
-                    }
-                    updateNotification(player.isPlaying)
+                if (player == null) {
+                    isServiceRunning = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                    return START_NOT_STICKY
                 }
+
+                if (player.playWhenReady || player.isPlaying) {
+                    player.pause()
+                    player.playWhenReady = false
+                } else {
+                    player.playWhenReady = true
+                    player.play()
+                }
+                updateNotification(player.playWhenReady && player.playbackState != Player.STATE_ENDED)
             }
+
             ACTION_STOP -> {
-                activeEngineRef?.exoPlayer?.pause()
+                activeEngineRef?.exoPlayer?.let { player ->
+                    player.playWhenReady = false
+                    player.pause()
+                }
                 onServiceStopPlayback?.invoke()
                 isServiceRunning = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                stopSelf(startId)
             }
-            else -> {
-                val incomingTitle = intent?.getStringExtra(EXTRA_TITLE)
-                if (!incomingTitle.isNullOrBlank()) {
-                    currentTitle = incomingTitle
+
+            ACTION_START -> {
+                val player = activeEngineRef?.exoPlayer
+                if (player == null) {
+                    isServiceRunning = false
+                    onServiceStartFailed?.invoke()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                    return START_NOT_STICKY
                 }
-                val isPlaying = activeEngineRef?.exoPlayer?.let { it.isPlaying || it.playWhenReady } ?: true
-                val notification = buildNotification(isPlaying)
+
+                val incomingTitle = intent.getStringExtra(EXTRA_TITLE)
+                if (!incomingTitle.isNullOrBlank()) currentTitle = incomingTitle
+
+                val wantsPlayback = player.playWhenReady || player.isPlaying
                 try {
+                    val notification = buildNotification(wantsPlayback)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         startForeground(
                             NOTIFICATION_ID,
@@ -152,13 +182,27 @@ class BackgroundAudioService : Service() {
                         startForeground(NOTIFICATION_ID, notification)
                     }
                     isServiceRunning = true
+                    if (wantsPlayback) {
+                        player.playWhenReady = true
+                        player.play()
+                    }
                 } catch (_: Exception) {
                     isServiceRunning = false
+                    onServiceStartFailed?.invoke()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
                 }
             }
+
+            else -> {
+                isServiceRunning = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)            }
         }
+
         return START_NOT_STICKY
     }
+
     private fun updateNotification(isPlaying: Boolean) {
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
