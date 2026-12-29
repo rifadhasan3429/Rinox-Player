@@ -197,7 +197,7 @@ private fun IsolatedSubtitleLayer(
     subEmbeddedStylesEnabled: Boolean,
     subOffsetX: Float,
     subOffsetY: Float
-) {
+    ) {
     val subColorInt = when (subTextColorIndex) {
         1 -> AndroidColor.YELLOW
         2 -> AndroidColor.CYAN
@@ -396,7 +396,7 @@ fun VideoPlayerScreen(
     var preOverscanAspectIndex by remember { mutableIntStateOf(0) }
     var preOverscanZoom by remember { mutableFloatStateOf(1f) }
     var preOverscanPanX by remember { mutableFloatStateOf(0f) }
-    var preOverscanPanY by remember { mutableFloatStateOf(0f) }
+        var preOverscanPanY by remember { mutableFloatStateOf(0f) }
 
     var customSubUri by remember { mutableStateOf<Uri?>(null) }
     var customSubName by remember { mutableStateOf<String?>(null) }
@@ -595,7 +595,7 @@ fun VideoPlayerScreen(
 
     fun restoreSystemWindowState() {
         val window = activity?.window ?: return
-        try {
+                try {
             window.attributes = window.attributes.apply {
                 screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             }
@@ -794,7 +794,7 @@ fun VideoPlayerScreen(
     }
 
     DisposableEffect(Unit) {
-        val window = activity?.window
+                val window = activity?.window
         if (window != null) {
             WindowCompat.setDecorFitsSystemWindows(window, false)
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -804,11 +804,17 @@ fun VideoPlayerScreen(
             isPlaying = false
             isSurfaceDetachedForBg = false
         }
+        BackgroundAudioService.onServiceStartFailed = {
+            // Keep the surface marked as detached until ON_START reattaches it.
+            activePlayer?.pause()
+            isPlaying = false
+        }
         onDispose {
             restoreSystemWindowState()
             BackgroundAudioService.stop(context)
             BackgroundAudioService.activeEngineRef = null
             BackgroundAudioService.onServiceStopPlayback = null
+            BackgroundAudioService.onServiceStartFailed = null
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activePlayer = null
             engine.release()
@@ -986,7 +992,6 @@ fun VideoPlayerScreen(
             controlsVisible = false
         }
     }
-
     BackHandler {
         when {
             showAiTranslateDialog && isTranslatingSub -> isAiPillMinimized = true
@@ -1186,7 +1191,7 @@ fun VideoPlayerScreen(
                             var totalDx = 0f
                             var totalDy = 0f
                             var lockedMode = 0
-                            var lastAppliedSysVol = -1
+                                                        var lastAppliedSysVol = -1
                             var lastAppliedEngineVol = -1
                             var brightnessChanged = false
                             var lastSeekDispatchTime = 0L
@@ -1385,7 +1390,7 @@ fun VideoPlayerScreen(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -1584,7 +1589,7 @@ fun VideoPlayerScreen(
                             }
                             item {
                                 MxLabeledCircleItem(
-                                    icon = Icons.Rounded.ScreenRotation,
+                                                                        icon = Icons.Rounded.ScreenRotation,
                                     label = "Screen\nRotation",
                                     onClick = {
                                         activity?.requestedOrientation =
@@ -1736,13 +1741,14 @@ fun VideoPlayerScreen(
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
 
-                    Row(
+                    BoxWithConstraints(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        contentAlignment = Alignment.Center
                     ) {
+                        val compactTransport = maxWidth < 350.dp
                         Box(
                             modifier = Modifier
+                                .align(Alignment.CenterStart)
                                 .size(40.dp)
                                 .liquidGlassSurface(shape = CircleShape)
                                 .clickable {
@@ -1758,10 +1764,10 @@ fun VideoPlayerScreen(
 
                         Row(
                             modifier = Modifier
-                                .widthIn(min = 216.dp)
+                                .align(Alignment.Center)
                                 .liquidGlassSurface(shape = CircleShape)
-                                .padding(horizontal = 20.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally),
+                                .padding(horizontal = if (compactTransport) 8.dp else 10.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (compactTransport) 6.dp else 12.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
@@ -1782,7 +1788,7 @@ fun VideoPlayerScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { if (currentIndex + 1 < playlist.size) currentIndex += 1 },
+                                                                onClick = { if (currentIndex + 1 < playlist.size) currentIndex += 1 },
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(Icons.Rounded.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(26.dp))
@@ -1790,6 +1796,7 @@ fun VideoPlayerScreen(
                         }
 
                         Row(
+                            modifier = Modifier.align(Alignment.CenterEnd),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1980,7 +1987,7 @@ fun VideoPlayerScreen(
                                         engine.selectTrack(C.TRACK_TYPE_AUDIO, tr.groupIndex, tr.trackIndex)
                                         audioTracks = audioTracks.map {
                                             it.copy(isSelected = it.groupIndex == tr.groupIndex && it.trackIndex == tr.trackIndex)
-                                        }
+                                                                                    }
                                         activeRightSheet = PlayerRightSheet.NONE
                                     }
                                 )
@@ -2179,7 +2186,7 @@ fun VideoPlayerScreen(
                             ) { Icon(Icons.Rounded.KeyboardArrowLeft, contentDescription = "Left", tint = Color.White) }
                             OutlinedButton(
                                 onClick = { subOffsetY = (subOffsetY - 30f).coerceAtLeast(-550f) },
-                                contentPadding = PaddingValues(0.dp),
+                                                                contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier.weight(1f).height(34.dp)
                             ) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Up", tint = Color.White) }
                             OutlinedButton(
@@ -2378,7 +2385,7 @@ fun VideoPlayerScreen(
                                         selectedOnlineItem = found.firstOrNull()
                                     }
                                 }
-                            },
+                                                           },
                             colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
                         ) {
                             Text("SEARCH", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
@@ -2577,7 +2584,7 @@ fun VideoPlayerScreen(
                                     showAiTranslateDialog = false
                                     onlineSubResults = null
                                     showOnlineSubDialog = true
-                                },
+                                                                    },
                                 colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
                             ) {
                                 Text("GET ONLINE SUBTITLE", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -2776,7 +2783,7 @@ fun VideoPlayerScreen(
                     val parentDir = currentDir.parentFile
                     if (parentDir != null) {
                         item(key = "folder_up") {
-                            Row(
+                                                        Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .liquidGlassSurface(shape = RoundedCornerShape(10.dp), active = true)
@@ -2924,13 +2931,26 @@ private fun IsolatedPlayerSeekBar(
     onToggleRemaining: () -> Unit
 ) {
     val currentPosMs = currentPosState.longValue
-    val durationMs = durationState.longValue
+    val durationMs = durationState.longValue.coerceAtLeast(1L)
+    var isDragging by remember { mutableStateOf(false) }
+    var previewPositionMs by remember { mutableLongStateOf(currentPosMs) }
+    val displayedPositionMs = if (isDragging) previewPositionMs else currentPosMs
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(FormatUtils.formatDuration(currentPosMs), color = Color.White, fontSize = 12.sp)
+        Text(FormatUtils.formatDuration(displayedPositionMs), color = Color.White, fontSize = 12.sp)
         Slider(
-            value = currentPosMs.toFloat(),
-            onValueChange = { pos -> onSeek(pos.toLong()) },
-            valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
+            value = displayedPositionMs.coerceIn(0L, durationMs).toFloat(),
+            onValueChange = { pos ->
+                previewPositionMs = pos.toLong().coerceIn(0L, durationMs)
+                isDragging = true
+            },
+            onValueChangeFinished = {
+                if (isDragging) {
+                    val targetPosition = previewPositionMs.coerceIn(0L, durationMs)
+                    isDragging = false
+                    onSeek(targetPosition)
+                }
+            },
+            valueRange = 0f..durationMs.toFloat(),
             colors = SliderDefaults.colors(
                 thumbColor = if (seekBarFlat) Color.Transparent else Color(0xFF42A5F5),
                 activeTrackColor = Color(0xFF42A5F5),
@@ -2939,7 +2959,7 @@ private fun IsolatedPlayerSeekBar(
             modifier = Modifier.weight(1f).height(26.dp).padding(horizontal = 10.dp)
         )
         val rightTimeText = if (showRemainingTime) {
-            "-${FormatUtils.formatDuration((durationMs - currentPosMs).coerceAtLeast(0L))}"
+            "-${FormatUtils.formatDuration((durationMs - displayedPositionMs).coerceAtLeast(0L))}"
         } else {
             FormatUtils.formatDuration(durationMs)
         }
