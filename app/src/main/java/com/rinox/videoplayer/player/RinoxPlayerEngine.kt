@@ -33,7 +33,9 @@ data class TrackInfoItem(
     val isSelected: Boolean
 )
 @OptIn(UnstableApi::class)
-class RinoxPlayerEngine(private val context: Context) {
+class RinoxPlayerEngine(context: Context) {
+
+    private val context: Context = context.applicationContext
 
     var exoPlayer: ExoPlayer? = null
         private set
@@ -43,9 +45,15 @@ class RinoxPlayerEngine(private val context: Context) {
     var activeDecoderMode: String = "HW"
         private set
     private var ioRecoveryAttempts: Int = 0
-    private var openingSkipAttemptIndex: Int = 0
-    private var openingRecoveryInProgress: Boolean = false
-    private val openingSkipProbesMs = longArrayOf(3_000L, 6_000L, 10_000L, 15_000L)
+    private var damagedOpeningRecoveryAttempts: Int = 0
+    private var pendingDamagedRecoveryTargetMs: Long = C.TIME_UNSET
+
+    private companion object {
+        const val MAX_IO_RECOVERY_ATTEMPTS = 3
+        const val MAX_DAMAGED_OPENING_ATTEMPTS = 4
+        const val DAMAGED_OPENING_STEP_MS = 5_000L
+        const val DAMAGED_OPENING_WINDOW_MS = 30_000L
+    }
 
     fun resetIoRecoveryCount() {
         ioRecoveryAttempts = 0
@@ -53,49 +61,8 @@ class RinoxPlayerEngine(private val context: Context) {
 
     fun resetRecoveryState() {
         ioRecoveryAttempts = 0
-        openingSkipAttemptIndex = 0
-        openingRecoveryInProgress = false
-        exoPlayer?.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
-    }
-
-    /**
-     * Used only after a damaged-opening playback error. This does not change
-     * the normal double-tap or seek-bar seeking path.
-     */
-    fun trySkipDamagedOpeningSegment(knownDurationMs: Long): Long? {
-        val player = exoPlayer ?: return null
-        if (openingRecoveryInProgress) return null
-
-        val safeMax = if (knownDurationMs > 20_000L) {
-            (knownDurationMs / 3L).coerceAtMost(30_000L)
-        } else {
-            0L
-        }
-        if (safeMax <= 2_500L) return null
-
-        while (openingSkipAttemptIndex < openingSkipProbesMs.size &&
-            openingSkipProbesMs[openingSkipAttemptIndex] > safeMax
-        ) {
-            openingSkipAttemptIndex++
-        }
-        if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
-
-        val candidatePos = openingSkipProbesMs[openingSkipAttemptIndex]
-        openingSkipAttemptIndex++
-        return try {
-            openingRecoveryInProgress = true
-            player.setSeekParameters(SeekParameters.NEXT_SYNC)
-            player.seekTo(candidatePos)
-            player.playWhenReady = true
-            player.prepare()
-            candidatePos
-        } catch (_: Exception) {
-            openingRecoveryInProgress = false
-            try {
-                player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
-            } catch (_: Exception) {}
-            null
-        }
+        damagedOpeningRecoveryAttempts = 0
+        pendingDamagedRecoveryTargetMs = C.TIME_UNSET
     }
 
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
@@ -175,18 +142,17 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
-
-    fun buildPlayer(
+        fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
-        pauseOnHeadphoneUnplug: Boolean = true,
-        knownDurationMs: Long = 0L,
         onErrorFallback: (String) -> Unit,
         onIoGlitchRecover: (Long) -> Unit,
-        onDamagedOpeningSkipped: (Long) -> Unit,
         onFatalError: (String) -> Unit,
         onVideoEnded: () -> Unit,
-        onTracksChanged: () -> Unit
+        onTracksChanged: () -> Unit,
+        pauseOnHeadphoneUnplug: Boolean = true,
+        knownDurationMs: Long = C.TIME_UNSET,
+        onDamagedOpeningSkipped: (Long) -> Unit = {}
     ): ExoPlayer {
         release()
         activeDecoderMode = decoderMode
@@ -232,64 +198,54 @@ class RinoxPlayerEngine(private val context: Context) {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-
-        val player = ExoPlayer.Builder(context, renderersFactory)
+                  val player = ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(pauseOnHeadphoneUnplug)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             .setSeekParameters(SeekParameters.PREVIOUS_SYNC)
-            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                if (openingRecoveryInProgress) openingRecoveryInProgress = false
-
-                val currentPositionMs = player.currentPosition.coerceAtLeast(0L)
-                val durationMs = if (player.duration > 0L) player.duration else knownDurationMs
-                val openingError = currentPositionMs < 15_000L &&
-                    durationMs > 20_000L && (
-                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
-                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                        error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
-                        error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE
-                    )
-
-                if (openingError) {
-                    val recoveredPositionMs = trySkipDamagedOpeningSegment(durationMs)
-                    if (recoveredPositionMs != null) {
-                        onDamagedOpeningSkipped(recoveredPositionMs)
-                        return
-                    }
-                }
-
-                val isIoError =
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                val isIoError = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
 
-                if (isIoError && ioRecoveryAttempts < 3) {
-                    ioRecoveryAttempts++
-                    onIoGlitchRecover(currentPositionMs)
+                if (isIoError) {
+                    if (ioRecoveryAttempts < MAX_IO_RECOVERY_ATTEMPTS) {
+                        ioRecoveryAttempts += 1
+                        val resumePos = player.currentPosition.coerceAtLeast(0L)
+                        onIoGlitchRecover(resumePos)
+                    } else {
+                        onFatalError(buildFriendlyCodecError(error, player.videoFormat, player.audioFormat))
+                    }
                     return
                 }
 
-                val isDecoderError =
-                    error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
+                val isMalformedContainer =
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+                if (isMalformedContainer && tryRecoverDamagedOpening(player, knownDurationMs)) {
+                    return
+                }
+
+                val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES ||
                     error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
 
-                if (isDecoderError && activeDecoderMode == "HW") {
-                    onErrorFallback("HW+")
-                    return
-                }
-                if (isDecoderError && activeDecoderMode != "SW") {
-                    onErrorFallback("SW")
+                if (isDecoderError) {
+                    when (activeDecoderMode) {
+                        "HW" -> onErrorFallback("HW+")
+                        "HW+" -> onErrorFallback("SW")
+                        else -> {
+                            if (!tryRecoverDamagedOpening(player, knownDurationMs)) {
+                                onFatalError(buildFriendlyCodecError(error, player.videoFormat, player.audioFormat))
+                            }
+                        }
+                    }
                     return
                 }
 
@@ -298,9 +254,15 @@ class RinoxPlayerEngine(private val context: Context) {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
-                    ioRecoveryAttempts = 0
-                    openingRecoveryInProgress = false
-                    player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+                    val recoveryTarget = pendingDamagedRecoveryTargetMs
+                    if (recoveryTarget != C.TIME_UNSET) {
+                        pendingDamagedRecoveryTargetMs = C.TIME_UNSET
+                        player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+                        val actualPosition = player.currentPosition.coerceAtLeast(0L)
+                        if (actualPosition >= recoveryTarget) {
+                            onDamagedOpeningSkipped(actualPosition)
+                        }
+                    }
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
                 }
@@ -313,9 +275,45 @@ class RinoxPlayerEngine(private val context: Context) {
 
         exoPlayer = player
         return player
+        }
+        private fun tryRecoverDamagedOpening(
+        player: ExoPlayer,
+        knownDurationMs: Long
+    ): Boolean {
+        if (knownDurationMs <= 0L || damagedOpeningRecoveryAttempts >= MAX_DAMAGED_OPENING_ATTEMPTS) {
+            return false
+        }
+
+        val currentPosition = player.currentPosition.coerceAtLeast(0L)
+        if (currentPosition > DAMAGED_OPENING_WINDOW_MS) return false
+
+        val nextAttempt = damagedOpeningRecoveryAttempts + 1
+        val targetPosition = maxOf(
+            currentPosition + DAMAGED_OPENING_STEP_MS,
+            nextAttempt * DAMAGED_OPENING_STEP_MS
+        )
+        if (targetPosition >= knownDurationMs - 1_000L) return false
+
+        damagedOpeningRecoveryAttempts = nextAttempt
+        pendingDamagedRecoveryTargetMs = targetPosition
+
+        return try {
+            // Seek forward to the next sync sample instead of seeking back into the damaged opening.
+            player.setSeekParameters(SeekParameters.NEXT_SYNC)
+            player.seekTo(targetPosition)
+            player.prepare()
+            player.playWhenReady = true
+            true
+        } catch (_: Exception) {
+            pendingDamagedRecoveryTargetMs = C.TIME_UNSET
+            try {
+                player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+            } catch (_: Exception) {}
+            false
+        }
     }
 
-    fun prepareMedia(
+        fun prepareMedia(
         uri: Uri,
         videoPath: String,
         startPositionMs: Long,
@@ -398,8 +396,7 @@ class RinoxPlayerEngine(private val context: Context) {
             .build()
 
         player.setMediaItem(mediaItem)
-        if (startPositionMs > 0L) {
-            player.seekTo(startPositionMs)
+        if (startPositionMs > 0L) {            player.seekTo(startPositionMs)
         }
         player.prepare()
         player.playWhenReady = true
@@ -465,3 +462,62 @@ class RinoxPlayerEngine(private val context: Context) {
 
     fun getTracks(trackType: @C.TrackType Int): List<TrackInfoItem> {
         val player = exoPlayer ?: return emptyList()
+        val result = mutableListOf<TrackInfoItem>()
+        player.currentTracks.groups.forEachIndexed { gIdx, group ->
+            if (group.type == trackType) {
+                for (tIdx in 0 until group.length) {
+                    val format = group.getTrackFormat(tIdx)
+                    val label = formatTrackDisplayName(trackType, result.size + 1, format)
+                    result.add(
+                        TrackInfoItem(
+                            id = "$gIdx-$tIdx",
+                            label = label,
+                            groupIndex = gIdx,
+                            trackIndex = tIdx,
+                            isSelected = group.isTrackSelected(tIdx)
+                        )
+                    )
+                }
+            }
+        }
+        return result
+    }
+
+    fun selectTrack(trackType: @C.TrackType Int, groupIndex: Int, trackIndex: Int) {
+        val player = exoPlayer ?: return
+        val selector = trackSelector ?: return
+        val groups = player.currentTracks.groups
+        if (groupIndex in groups.indices) {
+            val targetGroup = groups[groupIndex].mediaTrackGroup
+            selector.parameters = selector.buildUponParameters()
+                .setTrackTypeDisabled(trackType, false)
+                .setOverrideForType(TrackSelectionOverride(targetGroup, trackIndex))
+                .build()
+        }
+    }
+
+    fun disableTrackType(trackType: @C.TrackType Int) {
+        val selector = trackSelector ?: return
+        selector.parameters = selector.buildUponParameters()
+            .setTrackTypeDisabled(trackType, true)
+            .build()
+    }
+
+    fun release() {
+        try {
+            nativeEqualizer?.enabled = false
+            nativeEqualizer?.release()
+            nativeEqualizer = null
+        } catch (_: Exception) {}
+        try {
+            loudnessEnhancer?.enabled = false
+            loudnessEnhancer?.release()
+            loudnessEnhancer = null
+        } catch (_: Exception) {}
+        try {
+            exoPlayer?.stop()
+            exoPlayer?.release()
+            exoPlayer = null
+        } catch (_: Exception) {}
+    }
+}
