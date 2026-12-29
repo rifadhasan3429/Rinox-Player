@@ -197,8 +197,7 @@ private fun IsolatedSubtitleLayer(
     subEmbeddedStylesEnabled: Boolean,
     subOffsetX: Float,
     subOffsetY: Float
-) {
-    val subColorInt = when (subTextColorIndex) {
+) {    val subColorInt = when (subTextColorIndex) {
         1 -> AndroidColor.YELLOW
         2 -> AndroidColor.CYAN
         3 -> AndroidColor.GREEN
@@ -354,6 +353,20 @@ fun VideoPlayerScreen(
     var isPlaying by remember { mutableStateOf(true) }
     val currentPosState = remember { mutableLongStateOf(0L) }
     val durationState = remember { mutableLongStateOf(currentVideo.durationMs.coerceAtLeast(1L)) }
+    var isSeekBarDragging by remember { mutableStateOf(false) }
+
+    fun seekToPosition(requestedPositionMs: Long) {
+        val player = activePlayer ?: return
+        val knownDuration = player.duration.takeIf { it > 0L } ?: durationState.longValue
+        val targetPosition = if (knownDuration > 0L) {
+            requestedPositionMs.coerceIn(0L, knownDuration)
+        } else {
+            requestedPositionMs.coerceAtLeast(0L)
+        }
+        player.seekTo(targetPosition)
+        currentPosState.longValue = targetPosition
+    }
+
     var controlsVisible by remember { mutableStateOf(true) }
     var quickRowExpanded by remember { mutableStateOf(false) }
     var activeRightSheet by remember { mutableStateOf(PlayerRightSheet.NONE) }
@@ -383,7 +396,7 @@ fun VideoPlayerScreen(
     var abPointAMs by remember { mutableLongStateOf(-1L) }
     var abPointBMs by remember { mutableLongStateOf(-1L) }
 
-    var resumeBannerPosMs by remember { mutableLongStateOf(0L) }
+    var resumeBannerPosMs by remember { mutableLongStateOf(0L) }   
     var showResumeBanner by remember { mutableStateOf(false) }
 
     var seekBarFlat by remember { mutableStateOf(playerStatePrefs.getBoolean("seek_flat", false)) }
@@ -584,7 +597,7 @@ fun VideoPlayerScreen(
                     activePlayer?.pause()
                     isPlaying = false
                     feedbackState.show("Headphone Disconnected: Paused", Icons.Rounded.Headphones)
-                }
+                                    }
             }
         }
         runCatching { audioManager.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper())) }
@@ -609,6 +622,11 @@ fun VideoPlayerScreen(
         isSurfaceDetachedForBg = false
         restoreSystemWindowState()
         BackgroundAudioService.stop(context)
+        if (BackgroundAudioService.activeEngineRef === engine) {
+            BackgroundAudioService.activeEngineRef = null
+        }
+        BackgroundAudioService.onServiceStopPlayback = null
+        BackgroundAudioService.onServiceStartFailed = null
         activePlayer = null
         engine.release()
         onClose()
@@ -779,7 +797,7 @@ fun VideoPlayerScreen(
         if (currentVideo.width > 0 && currentVideo.height > 0) {
             videoAspectRatio = currentVideo.width.toFloat() / currentVideo.height.toFloat()
         }
-        activity?.requestedOrientation = if (currentVideo.height > currentVideo.width && currentVideo.width > 0) {
+                activity?.requestedOrientation = if (currentVideo.height > currentVideo.width && currentVideo.width > 0) {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         } else {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -804,14 +822,26 @@ fun VideoPlayerScreen(
             isPlaying = false
             isSurfaceDetachedForBg = false
         }
+        BackgroundAudioService.onServiceStartFailed = {
+            isSurfaceDetachedForBg = false
+            activePlayer?.pause()
+            isPlaying = false
+        }
         onDispose {
             restoreSystemWindowState()
-            BackgroundAudioService.stop(context)
-            BackgroundAudioService.activeEngineRef = null
+            val serviceOwnsBackgroundPlayback =
+                BackgroundAudioService.isServiceRunning && isSurfaceDetachedForBg
             BackgroundAudioService.onServiceStopPlayback = null
+            BackgroundAudioService.onServiceStartFailed = null
+            if (!serviceOwnsBackgroundPlayback) {
+                BackgroundAudioService.stop(context)
+                if (BackgroundAudioService.activeEngineRef === engine) {
+                    BackgroundAudioService.activeEngineRef = null
+                }
+                engine.release()
+            }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activePlayer = null
-            engine.release()
         }
     }
     DisposableEffect(lifecycleOwner, backgroundPlayEnabled, currentVideo.displayName) {
@@ -900,7 +930,7 @@ fun VideoPlayerScreen(
                     .edit().remove(currentVideo.path).apply()
                 when {
                     loopMode == 1 -> {
-                        activePlayer?.seekTo(0L)
+                        seekToPosition(0L)
                         activePlayer?.play()
                     }
                     shuffleEnabled && playlist.size > 1 -> {
@@ -952,12 +982,12 @@ fun VideoPlayerScreen(
                 val playingNow = p.isPlaying
                 if (playingNow != isPlaying) isPlaying = playingNow
                 val pos = p.currentPosition.coerceAtLeast(0L)
-                currentPosState.longValue = pos
+                if (!isSeekBarDragging) currentPosState.longValue = pos
                 val dur = p.duration
                 if (dur > 0L && dur != durationState.longValue) durationState.longValue = dur
 
                 if (abPointAMs >= 0L && abPointBMs > abPointAMs && pos >= abPointBMs) {
-                    p.seekTo(abPointAMs)
+                    seekToPosition(abPointAMs)
                 }
 
                 val vs: VideoSize = p.videoSize
@@ -967,7 +997,7 @@ fun VideoPlayerScreen(
                         videoAspectRatio = nextAspect
                     }
                 }
-                if (playingNow && pos > 2000L && abs(pos - lastSavedTick) >= 1500L) {
+                                if (playingNow && pos > 2000L && abs(pos - lastSavedTick) >= 1500L) {
                     lastSavedTick = pos
                     posPrefs.edit().putLong(currentVideo.path, pos).apply()
                 }
@@ -1111,9 +1141,10 @@ fun VideoPlayerScreen(
                                         .coerceIn(-100 * settings.seekStepSeconds, 100 * settings.seekStepSeconds)
                                     accumulatedSeekSec = nextAcc
                                     lastTapTimestamp = now
-                                    val targetPos = ((activePlayer?.currentPosition ?: 0L) + dir * settings.seekStepSeconds * 1000L)
+                                    val seekBase = if (isTapSeekHud) currentPosState.longValue else (activePlayer?.currentPosition ?: currentPosState.longValue)
+                                    val targetPos = (seekBase + dir * settings.seekStepSeconds * 1000L)
                                         .coerceIn(0L, durationState.longValue)
-                                    activePlayer?.seekTo(targetPos)
+                                    seekToPosition(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
                                     edgeHudVisibleState.value = false
@@ -1135,9 +1166,10 @@ fun VideoPlayerScreen(
                                 if (offset.x > widthPx * 0.65f) {
                                     accumulatedSeekSec = (accumulatedSeekSec + settings.seekStepSeconds)
                                         .coerceAtMost(100 * settings.seekStepSeconds)
-                                    val targetPos = ((activePlayer?.currentPosition ?: 0L) + settings.seekStepSeconds * 1000L)
+                                    val seekBase = if (isTapSeekHud) currentPosState.longValue else (activePlayer?.currentPosition ?: currentPosState.longValue)
+                                    val targetPos = (seekBase + settings.seekStepSeconds * 1000L)
                                         .coerceIn(0L, durationState.longValue)
-                                    activePlayer?.seekTo(targetPos)
+                                    seekToPosition(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
                                     edgeHudVisibleState.value = false
@@ -1147,9 +1179,10 @@ fun VideoPlayerScreen(
                                 } else if (offset.x < widthPx * 0.35f) {
                                     accumulatedSeekSec = (accumulatedSeekSec - settings.seekStepSeconds)
                                         .coerceAtLeast(-100 * settings.seekStepSeconds)
-                                    val targetPos = ((activePlayer?.currentPosition ?: 0L) - settings.seekStepSeconds * 1000L)
+                                    val seekBase = if (isTapSeekHud) currentPosState.longValue else (activePlayer?.currentPosition ?: currentPosState.longValue)
+                                    val targetPos = (seekBase - settings.seekStepSeconds * 1000L)
                                         .coerceIn(0L, durationState.longValue)
-                                    activePlayer?.seekTo(targetPos)
+                                    seekToPosition(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
                                     edgeHudVisibleState.value = false
@@ -1164,7 +1197,7 @@ fun VideoPlayerScreen(
                                 isTapSeekHud = false
                                 edgeHudVisibleState.value = false
                                 activeEdgeHudState.value = ActiveEdgeHud.NONE
-                                activePlayer?.setPlaybackSpeed(2.0f)
+                                                                activePlayer?.setPlaybackSpeed(2.0f)
                                 hudText = "2.0x Speed"
                             },
                             onPress = {
@@ -1201,7 +1234,7 @@ fun VideoPlayerScreen(
                                     }
                                     if (brightnessChanged) settingsManager.savePlayerBrightness(smoothBrightnessState.floatValue)
                                     if (lockedMode == 3 && pendingSeekPos >= 0L) {
-                                        activePlayer?.seekTo(pendingSeekPos)
+                                        seekToPosition(pendingSeekPos)
                                         currentPosState.longValue = pendingSeekPos
                                     }
                                 }
@@ -1281,7 +1314,7 @@ fun VideoPlayerScreen(
                                             val nowMs = System.currentTimeMillis()
                                             if (nowMs - lastSeekDispatchTime >= 45L) {
                                                 lastSeekDispatchTime = nowMs
-                                                activePlayer?.seekTo(newPos)
+                                                seekToPosition(newPos)
                                             }
                                         }
                                     }
@@ -1364,7 +1397,7 @@ fun VideoPlayerScreen(
                         isLocked = false
                         controlsVisible = true
                         feedbackState.show("Screen Unlocked", Icons.Rounded.LockOpen)
-                    },
+                                            },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Rounded.Lock, contentDescription = "Unlock", tint = Color.White, modifier = Modifier.size(18.dp))
@@ -1564,7 +1597,7 @@ fun VideoPlayerScreen(
                                     onClick = { captureScreenshot() }
                                 )
                             }
-                            item {
+                                                        item {
                                 MxLabeledCircleItem(
                                     icon = Icons.Rounded.Headphones,
                                     label = "Background\nPlay",
@@ -1717,7 +1750,7 @@ fun VideoPlayerScreen(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable {
-                                    activePlayer?.seekTo(0L)
+                                    seekToPosition(0L)
                                     currentPosState.longValue = 0L
                                     showResumeBanner = false
                                 }
@@ -1729,9 +1762,13 @@ fun VideoPlayerScreen(
                         durationState = durationState,
                         seekBarFlat = seekBarFlat,
                         showRemainingTime = showRemainingTime,
-                        onSeek = { pos ->
+                        onSeekPreview = { pos ->
+                            isSeekBarDragging = true
                             currentPosState.longValue = pos
-                            activePlayer?.seekTo(pos)
+                        },
+                        onSeek = { pos ->
+                            isSeekBarDragging = false
+                            seekToPosition(pos)
                         },
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
@@ -1760,7 +1797,7 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .widthIn(min = 216.dp)
                                 .liquidGlassSurface(shape = CircleShape)
-                                .padding(horizontal = 20.dp, vertical = 2.dp),
+                                                                .padding(horizontal = 20.dp, vertical = 2.dp),
                             horizontalArrangement = Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1959,7 +1996,6 @@ fun VideoPlayerScreen(
                             activeRightSheet = PlayerRightSheet.SPEED
                         }
                     }
-
                     PlayerRightSheet.AUDIO -> {
                         if (audioTracks.isEmpty()) {
                             SelectableOptionRow(
@@ -2017,7 +2053,7 @@ fun VideoPlayerScreen(
                             IconButton(
                                 onClick = {
                                     audioSyncOffsetMs -= 100L
-                                    activePlayer?.let { it.seekTo((it.currentPosition - 100L).coerceAtLeast(0L)) }
+                                    seekToPosition(((activePlayer?.currentPosition ?: currentPosState.longValue) - 100L).coerceAtLeast(0L))
                                 },
                                 modifier = Modifier.size(30.dp)
                             ) { Icon(Icons.Rounded.Remove, contentDescription = "Minus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
@@ -2031,7 +2067,7 @@ fun VideoPlayerScreen(
                             IconButton(
                                 onClick = {
                                     audioSyncOffsetMs += 100L
-                                    activePlayer?.let { it.seekTo((it.currentPosition + 100L).coerceAtMost(durationState.longValue)) }
+                                    seekToPosition((activePlayer?.currentPosition ?: currentPosState.longValue) + 100L)
                                 },
                                 modifier = Modifier.size(30.dp)
                             ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
@@ -2143,7 +2179,7 @@ fun VideoPlayerScreen(
                                 onClick = {
                                     subSyncOffsetMs -= 100L
                                     playerStatePrefs.edit().putLong("sub_sync_$videoKey", subSyncOffsetMs).apply()
-                                    activePlayer?.let { it.seekTo((it.currentPosition - 100L).coerceAtLeast(0L)) }
+                                    seekToPosition(((activePlayer?.currentPosition ?: currentPosState.longValue) - 100L).coerceAtLeast(0L))
                                 },
                                 modifier = Modifier.size(30.dp)
                             ) { Icon(Icons.Rounded.Remove, contentDescription = "Minus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
@@ -2158,9 +2194,9 @@ fun VideoPlayerScreen(
                                 onClick = {
                                     subSyncOffsetMs += 100L
                                     playerStatePrefs.edit().putLong("sub_sync_$videoKey", subSyncOffsetMs).apply()
-                                    activePlayer?.let { it.seekTo((it.currentPosition + 100L).coerceAtMost(durationState.longValue)) }
+                                    seekToPosition((activePlayer?.currentPosition ?: currentPosState.longValue) + 100L)
                                 },
-                                modifier = Modifier.size(30.dp)
+                                                                modifier = Modifier.size(30.dp)
                             ) { Icon(Icons.Rounded.Add, contentDescription = "Plus", tint = RinoxCyan, modifier = Modifier.size(16.dp)) }
                         }
                     }
@@ -2360,7 +2396,7 @@ fun VideoPlayerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { showOnlineSubDialog = false }) {
+                                                TextButton(onClick = { showOnlineSubDialog = false }) {
                             Text("CANCEL", color = Color.LightGray, fontSize = 12.sp)
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -2460,7 +2496,7 @@ fun VideoPlayerScreen(
                                         onlineSubResults = null
                                         val resumeAt = activePlayer?.currentPosition ?: currentPosState.longValue
                                         engine.prepareMedia(currentVideo.uri, currentVideo.path, resumeAt, true, customSubUri, customSubName)
-                                        activePlayer?.seekTo(resumeAt)
+                                        seekToPosition(resumeAt)
                                         feedbackState.show("Loaded & Synced: ${savedFile.name}", Icons.Rounded.Subtitles)
                                     } else {
                                         feedbackState.show("Download failed. Try another subtitle.", Icons.Rounded.ErrorOutline, error = true)
@@ -2560,8 +2596,7 @@ fun VideoPlayerScreen(
                             Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.LightGray, modifier = Modifier.size(18.dp))
                         }
                     }
-
-                    if (sourceSub == null) {
+                                        if (sourceSub == null) {
                         Text(
                             text = "First download an online subtitle or open an .srt subtitle file, then tap AI Subtitle Translation to convert it into Bengali, English, or any language!",
                             color = Color.LightGray,
@@ -2760,7 +2795,7 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .liquidGlassSurface(shape = CircleShape, active = active)
                                 .clickable { if (targetDir.exists()) currentDir = targetDir }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(chipLabel, color = if (active) RinoxCyan else Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -2920,6 +2955,7 @@ private fun IsolatedPlayerSeekBar(
     durationState: LongState,
     seekBarFlat: Boolean,
     showRemainingTime: Boolean,
+    onSeekPreview: (Long) -> Unit,
     onSeek: (Long) -> Unit,
     onToggleRemaining: () -> Unit
 ) {
@@ -2929,7 +2965,8 @@ private fun IsolatedPlayerSeekBar(
         Text(FormatUtils.formatDuration(currentPosMs), color = Color.White, fontSize = 12.sp)
         Slider(
             value = currentPosMs.toFloat(),
-            onValueChange = { pos -> onSeek(pos.toLong()) },
+            onValueChange = { pos -> onSeekPreview(pos.toLong()) },
+            onValueChangeFinished = { onSeek(currentPosState.longValue) },
             valueRange = 0f..durationMs.toFloat().coerceAtLeast(1f),
             colors = SliderDefaults.colors(
                 thumbColor = if (seekBarFlat) Color.Transparent else Color(0xFF42A5F5),
@@ -2951,4 +2988,3 @@ private fun IsolatedPlayerSeekBar(
         )
     }
 }
-
