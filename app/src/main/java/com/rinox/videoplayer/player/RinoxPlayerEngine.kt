@@ -178,7 +178,7 @@ class RinoxPlayerEngine(private val context: Context) {
         val maxBufMs = if (lowRam) 25_000 else 50_000
         val playbackStartMs = if (smoothPerformanceMode) 1_000 else 650
         // Resume promptly after a seek-induced rebuffer while retaining the existing start-up buffer policy.
-        val rebufferMs = 100
+        val rebufferMs = 0
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
