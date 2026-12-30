@@ -1309,7 +1309,7 @@ fun VideoPlayerScreen(
                     text = zoomHudText ?: "",
                     style = TextStyle(
                         color = Color.White,
-                        fontSize = 24.sp,
+                        fontSize = 28.sp,
                         fontWeight = FontWeight.Bold,
                         shadow = Shadow(color = Color.Black, blurRadius = 8f)
                     )
@@ -1831,7 +1831,7 @@ fun VideoPlayerScreen(
                                         .size(30.dp)
                                         .clip(CircleShape)
                                         .clickable {
-                                            val next = (zoomScaleState.floatValue - 0.05f).coerceAtLeast(1.0f)
+                                            val next = (zoomScaleState.floatValue - 0.05f).coerceAtLeast(0.5f)
                                             zoomScaleState.floatValue = next
                                             if (next <= 1f) {
                                                 panXState.floatValue = 0f
