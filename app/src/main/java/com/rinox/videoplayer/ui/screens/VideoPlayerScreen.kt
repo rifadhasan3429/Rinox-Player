@@ -2958,10 +2958,10 @@ private fun IsolatedPlayerSeekBar(
                 previewPositionMs = targetPosition
                 isDragging = true
 
-                // Live scrubbing: seek during the drag (throttled to avoid flooding
-                // the decoder with a seek request for every pointer event).
-                val now = System.currentTimeMillis()
-                if (lastLiveSeekAtMs == 0L || now - lastLiveSeekAtMs >= 120L) {
+                // Live scrubbing: update the real video periodically while dragging.
+                // A wider interval avoids flooding slower decoders with overlapping seeks.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (lastLiveSeekAtMs == 0L || now - lastLiveSeekAtMs >= 350L) {
                     lastLiveSeekAtMs = now
                     onSeek(targetPosition)
                 }
