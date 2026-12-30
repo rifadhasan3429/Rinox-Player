@@ -1141,11 +1141,11 @@ fun PrivacyPinCard(
         runCatching { focusRequester.requestFocus() }
     }
 
-    Card(
+     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .imePadding()
-            .padding(horizontal = 24.dp),
+            .statusBarsPadding()
+            .padding(top = 64.dp, bottom = 12.dp, start = 24.dp, end = 24.dp),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = cardBg),
         elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
