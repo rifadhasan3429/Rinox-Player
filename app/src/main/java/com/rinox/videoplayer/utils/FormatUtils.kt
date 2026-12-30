@@ -3,6 +3,7 @@ package com.rinox.videoplayer.utils
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.ThumbnailUtils
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.provider.MediaStore
 import android.util.LruCache
@@ -40,19 +41,42 @@ object FormatUtils {
 
     fun getVideoThumbnail(context: Context, path: String): Bitmap? {
         thumbCache.get(path)?.let { return it }
-        return try {
-            val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (path.isBlank()) return null
+
+        var bitmap: Bitmap? = null
+        try {
+            bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ThumbnailUtils.createVideoThumbnail(File(path), Size(320, 180), null)
             } else {
                 @Suppress("DEPRECATION")
                 ThumbnailUtils.createVideoThumbnail(path, MediaStore.Images.Thumbnails.MINI_KIND)
             }
-            if (bitmap != null) {
-                thumbCache.put(path, bitmap)
-            }
-            bitmap
         } catch (_: Exception) {
-            null
+            // Some containers/codecs are not handled by ThumbnailUtils; try the retriever below.
         }
+
+        if (bitmap == null) {
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(path)
+                // Try a few nearby sync-frame positions; some files have no frame at 1.5 seconds.
+                val timestamps = longArrayOf(1_500_000L, 0L, 5_000_000L)
+                for (timeUs in timestamps) {
+                    bitmap = try {
+                        retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (bitmap != null) break
+                }
+            } catch (_: Exception) {
+                bitmap = null
+            } finally {
+                try { retriever.release() } catch (_: Exception) { }
+            }
+        }
+
+        if (bitmap != null) thumbCache.put(path, bitmap)
+        return bitmap
     }
 }
