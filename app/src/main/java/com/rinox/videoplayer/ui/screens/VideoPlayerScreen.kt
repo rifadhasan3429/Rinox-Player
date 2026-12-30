@@ -1309,7 +1309,7 @@ fun VideoPlayerScreen(
                     text = zoomHudText ?: "",
                     style = TextStyle(
                         color = Color.White,
-                        fontSize = 28.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         shadow = Shadow(color = Color.Black, blurRadius = 8f)
                     )
@@ -1831,7 +1831,7 @@ fun VideoPlayerScreen(
                                         .size(30.dp)
                                         .clip(CircleShape)
                                         .clickable {
-                                            val next = (zoomScaleState.floatValue - 0.05f).coerceAtLeast(0.5f)
+                                            val next = (zoomScaleState.floatValue - 0.05f).coerceAtLeast(1.0f)
                                             zoomScaleState.floatValue = next
                                             if (next <= 1f) {
                                                 panXState.floatValue = 0f
@@ -2947,19 +2947,31 @@ private fun IsolatedPlayerSeekBar(
     val durationMs = durationState.longValue.coerceAtLeast(1L)
     var isDragging by remember { mutableStateOf(false) }
     var previewPositionMs by remember { mutableLongStateOf(currentPosMs) }
+    var lastLiveSeekAtMs by remember { mutableLongStateOf(0L) }
     val displayedPositionMs = if (isDragging) previewPositionMs else currentPosMs
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(FormatUtils.formatDuration(displayedPositionMs), color = Color.White, fontSize = 12.sp)
         Slider(
             value = displayedPositionMs.coerceIn(0L, durationMs).toFloat(),
             onValueChange = { pos ->
-                previewPositionMs = pos.toLong().coerceIn(0L, durationMs)
+                val targetPosition = pos.toLong().coerceIn(0L, durationMs)
+                previewPositionMs = targetPosition
                 isDragging = true
+
+                // Live scrubbing: seek during the drag (throttled to avoid flooding
+                // the decoder with a seek request for every pointer event).
+                val now = System.currentTimeMillis()
+                if (lastLiveSeekAtMs == 0L || now - lastLiveSeekAtMs >= 120L) {
+                    lastLiveSeekAtMs = now
+                    onSeek(targetPosition)
+                }
             },
             onValueChangeFinished = {
                 if (isDragging) {
                     val targetPosition = previewPositionMs.coerceIn(0L, durationMs)
                     isDragging = false
+                    lastLiveSeekAtMs = 0L
+                    // Always commit the exact final position when the user releases.
                     onSeek(targetPosition)
                 }
             },
