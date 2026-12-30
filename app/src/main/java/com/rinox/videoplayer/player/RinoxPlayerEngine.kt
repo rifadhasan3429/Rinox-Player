@@ -5,6 +5,8 @@ import android.content.Context
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
@@ -24,6 +26,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer as VlcMediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 import java.util.Locale
 
@@ -40,6 +46,14 @@ class RinoxPlayerEngine(private val context: Context) {
 
     var exoPlayer: ExoPlayer? = null
         private set
+    private var libVlc: LibVLC? = null
+    var vlcPlayer: VlcMediaPlayer? = null
+        private set
+    private var attachedVlcLayout: VLCVideoLayout? = null
+    private var vlcLastKnownDurationMs: Long = 0L
+    private var vlcIsPlayingState: Boolean = false
+    private var vlcTracksNotified: Boolean = false
+
     private var trackSelector: DefaultTrackSelector? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var nativeEqualizer: Equalizer? = null
@@ -49,12 +63,14 @@ class RinoxPlayerEngine(private val context: Context) {
     private var openingSkipAttemptIndex: Int = 0
     private val openingSkipProbesMs = longArrayOf(3_000L, 6_000L, 10_000L, 15_000L)
 
-    // Diagnostic seek timestamps (elapsedRealtime ms)
     private var diagSeekCmdAtMs: Long = 0L
     private var diagSeekDiscAtMs: Long = 0L
     private var diagSeekReadyAtMs: Long = 0L
     private var diagPendingReport: Boolean = false
     var onSeekDiagMeasured: ((String) -> Unit)? = null
+
+    val isVlcActive: Boolean
+        get() = activeDecoderMode == "VLC" && vlcPlayer != null
 
     fun markSeekStart() {
         val now = SystemClock.elapsedRealtime()
@@ -68,7 +84,6 @@ class RinoxPlayerEngine(private val context: Context) {
         ioRecoveryAttempts = 0
         openingSkipAttemptIndex = 0
     }
-
     fun trySkipDamagedOpeningSegment(knownDurationMs: Long): Long? {
         val player = exoPlayer ?: return null
         if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
@@ -86,6 +101,7 @@ class RinoxPlayerEngine(private val context: Context) {
             null
         }
     }
+
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
         val lower = fileNameOrUri.lowercase()
         return when {
@@ -163,6 +179,22 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
+    fun attachVlcSurface(layout: VLCVideoLayout?) {
+        attachedVlcLayout = layout
+        val vp = vlcPlayer ?: return
+        try {
+            if (layout != null) {
+                if (!vp.vlcVout.areViewsAttached()) {
+                    vp.attachViews(layout, null, true, false)
+                }
+            } else {
+                if (vp.vlcVout.areViewsAttached()) {
+                    vp.detachViews()
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
     fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
@@ -174,10 +206,70 @@ class RinoxPlayerEngine(private val context: Context) {
         onFatalError: (String) -> Unit,
         onVideoEnded: () -> Unit,
         onTracksChanged: () -> Unit
-    ): ExoPlayer {
+    ): ExoPlayer? {
         release()
         activeDecoderMode = decoderMode
 
+        if (decoderMode == "VLC") {
+            vlcLastKnownDurationMs = knownDurationMs.coerceAtLeast(1L)
+            vlcIsPlayingState = false
+            vlcTracksNotified = false
+            val vlcArgs = arrayListOf(
+                "--no-drop-late-frames",
+                "--no-skip-frames",
+                "--file-caching=600",
+                "--network-caching=1000",
+                "--avcodec-fast",
+                "--avcodec-threads=0",
+                "--aout=opensles"
+            )
+            val vlc = LibVLC(context, vlcArgs)
+            val mp = VlcMediaPlayer(vlc)
+            mp.setEventListener { event ->
+                when (event.type) {
+                    VlcMediaPlayer.Event.Playing -> {
+                        vlcIsPlayingState = true
+                        val d = mp.length
+                        if (d > 0L) vlcLastKnownDurationMs = d
+                        if (!vlcTracksNotified) {
+                            vlcTracksNotified = true
+                            Handler(Looper.getMainLooper()).post { onTracksChanged() }
+                        }
+                        if (diagPendingReport && diagSeekCmdAtMs > 0L) {
+                            diagPendingReport = false
+                            val totalMs = SystemClock.elapsedRealtime() - diagSeekCmdAtMs
+                            val summary = "[VLC|universal] Total:${totalMs}ms | FastSeek"
+                            Handler(Looper.getMainLooper()).post { onSeekDiagMeasured?.invoke(summary) }
+                        }
+                    }
+                    VlcMediaPlayer.Event.Paused -> {
+                        vlcIsPlayingState = false
+                    }
+                    VlcMediaPlayer.Event.TimeChanged -> {
+                        if (diagPendingReport && diagSeekCmdAtMs > 0L && event.timeChanged > 0L) {
+                            diagPendingReport = false
+                            val totalMs = SystemClock.elapsedRealtime() - diagSeekCmdAtMs
+                            val summary = "[VLC|universal] Total:${totalMs}ms | FastSeek"
+                            Handler(Looper.getMainLooper()).post { onSeekDiagMeasured?.invoke(summary) }
+                        }
+                    }
+                    VlcMediaPlayer.Event.EndReached -> {
+                        vlcIsPlayingState = false
+                        Handler(Looper.getMainLooper()).post { onVideoEnded() }
+                    }
+                    VlcMediaPlayer.Event.EncounteredError -> {
+                        vlcIsPlayingState = false
+                        Handler(Looper.getMainLooper()).post {
+                            onFatalError("LibVLC could not decode this media file.")
+                        }
+                    }
+                }
+            }
+            libVlc = vlc
+            vlcPlayer = mp
+            attachedVlcLayout?.let { attachVlcSurface(it) }
+            return null
+        }
         val extMode = when (decoderMode) {
             "SW" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             "HW+" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
@@ -266,10 +358,6 @@ class RinoxPlayerEngine(private val context: Context) {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 val now = SystemClock.elapsedRealtime()
-                Log.d(
-                    "RinoxSeekTrace",
-                    "playbackState=$playbackState position=${player.currentPosition} isPlaying=${player.isPlaying} playWhenReady=${player.playWhenReady}"
-                )
                 if (playbackState == Player.STATE_READY) {
                     if (diagPendingReport && diagSeekReadyAtMs == 0L) {
                         diagSeekReadyAtMs = now
@@ -279,13 +367,6 @@ class RinoxPlayerEngine(private val context: Context) {
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
                 }
-            }
-
-            override fun onIsLoadingChanged(isLoading: Boolean) {
-                Log.d(
-                    "RinoxSeekTrace",
-                    "isLoading=$isLoading state=${player.playbackState} position=${player.currentPosition}"
-                )
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -321,6 +402,7 @@ class RinoxPlayerEngine(private val context: Context) {
                 when (activeDecoderMode) {
                     "HW" -> onErrorFallback("HW+")
                     "HW+" -> onErrorFallback("SW")
+                    "SW" -> onErrorFallback("VLC")
                     else -> {
                         onFatalError(buildFriendlyCodecError(error, player.videoFormat, player.audioFormat))
                     }
@@ -344,6 +426,29 @@ class RinoxPlayerEngine(private val context: Context) {
         customSubName: String? = null,
         preferDirectFileUri: Boolean = true
     ) {
+        if (activeDecoderMode == "VLC") {
+            val vlc = libVlc ?: return
+            val mp = vlcPlayer ?: return
+            val media = if (videoPath.isNotEmpty() && File(videoPath).exists()) {
+                Media(vlc, videoPath)
+            } else {
+                Media(vlc, uri)
+            }
+            media.setHWDecoderEnabled(true, false)
+            media.addOption(":input-fast-seek")
+            if (customSubUri != null && customSubUri.scheme == "file" && customSubUri.path != null) {
+                media.addOption(":sub-file=${customSubUri.path}")
+            }
+            mp.media = media
+            media.release()
+            attachedVlcLayout?.let { attachVlcSurface(it) }
+            mp.play()
+            if (startPositionMs > 0L) {
+                mp.time = startPositionMs
+            }
+            return
+        }
+
         val player = exoPlayer ?: return
         val subConfigs = mutableListOf<MediaItem.SubtitleConfiguration>()
 
@@ -424,8 +529,68 @@ class RinoxPlayerEngine(private val context: Context) {
         player.prepare()
         player.playWhenReady = true
     }
+    fun seekToPosition(positionMs: Long) {
+        if (isVlcActive) {
+            vlcPlayer?.time = positionMs.coerceAtLeast(0L)
+        } else {
+            exoPlayer?.seekTo(positionMs.coerceAtLeast(0L))
+        }
+    }
+
+    fun getCurrentPositionMs(): Long {
+        return if (isVlcActive) {
+            (vlcPlayer?.time ?: 0L).coerceAtLeast(0L)
+        } else {
+            (exoPlayer?.currentPosition ?: 0L).coerceAtLeast(0L)
+        }
+    }
+
+    fun getDurationMs(): Long {
+        return if (isVlcActive) {
+            val len = vlcPlayer?.length ?: 0L
+            if (len > 0L) len else vlcLastKnownDurationMs
+        } else {
+            exoPlayer?.duration ?: 0L
+        }
+    }
+
+    fun isCurrentlyPlaying(): Boolean {
+        return if (isVlcActive) {
+            vlcPlayer?.isPlaying == true || vlcIsPlayingState
+        } else {
+            exoPlayer?.isPlaying == true
+        }
+    }
+
+    fun playMedia() {
+        if (isVlcActive) {
+            vlcPlayer?.play()
+        } else {
+            exoPlayer?.play()
+        }
+    }
+
+    fun pauseMedia() {
+        if (isVlcActive) {
+            vlcPlayer?.pause()
+        } else {
+            exoPlayer?.pause()
+        }
+    }
+
+    fun setPlaybackRate(speed: Float) {
+        if (isVlcActive) {
+            vlcPlayer?.rate = speed
+        } else {
+            exoPlayer?.setPlaybackSpeed(speed)
+        }
+    }
 
     fun applySmoothVolume(volumePercent: Int) {
+        if (isVlcActive) {
+            vlcPlayer?.volume = volumePercent.coerceIn(0, 200)
+            return
+        }
         val player = exoPlayer ?: return
         try {
             if (volumePercent <= 100) {
@@ -479,9 +644,39 @@ class RinoxPlayerEngine(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun getAudioTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_AUDIO)
+    fun getAudioTracks(): List<TrackInfoItem> {
+        if (isVlcActive) {
+            val vp = vlcPlayer ?: return emptyList()
+            val curId = vp.audioTrack
+            return vp.audioTracks?.mapIndexed { idx, desc ->
+                TrackInfoItem(
+                    id = "vlc-a-${desc.id}",
+                    label = desc.name ?: "Audio track #${idx + 1}",
+                    groupIndex = 0,
+                    trackIndex = desc.id,
+                    isSelected = desc.id == curId
+                )
+            } ?: emptyList()
+        }
+        return getTracks(C.TRACK_TYPE_AUDIO)
+    }
 
-    fun getSubtitleTracks(): List<TrackInfoItem> = getTracks(C.TRACK_TYPE_TEXT)
+    fun getSubtitleTracks(): List<TrackInfoItem> {
+        if (isVlcActive) {
+            val vp = vlcPlayer ?: return emptyList()
+            val curId = vp.spuTrack
+            return vp.spuTracks?.mapIndexed { idx, desc ->
+                TrackInfoItem(
+                    id = "vlc-s-${desc.id}",
+                    label = desc.name ?: "Subtitle #${idx + 1}",
+                    groupIndex = 0,
+                    trackIndex = desc.id,
+                    isSelected = desc.id == curId
+                )
+            } ?: emptyList()
+        }
+        return getTracks(C.TRACK_TYPE_TEXT)
+    }
 
     fun getTracks(trackType: @C.TrackType Int): List<TrackInfoItem> {
         val player = exoPlayer ?: return emptyList()
@@ -507,6 +702,12 @@ class RinoxPlayerEngine(private val context: Context) {
     }
 
     fun selectTrack(trackType: @C.TrackType Int, groupIndex: Int, trackIndex: Int) {
+        if (isVlcActive) {
+            val vp = vlcPlayer ?: return
+            if (trackType == C.TRACK_TYPE_AUDIO) vp.audioTrack = trackIndex
+            else if (trackType == C.TRACK_TYPE_TEXT) vp.spuTrack = trackIndex
+            return
+        }
         val player = exoPlayer ?: return
         val selector = trackSelector ?: return
         val groups = player.currentTracks.groups
@@ -520,6 +721,12 @@ class RinoxPlayerEngine(private val context: Context) {
     }
 
     fun disableTrackType(trackType: @C.TrackType Int) {
+        if (isVlcActive) {
+            val vp = vlcPlayer ?: return
+            if (trackType == C.TRACK_TYPE_AUDIO) vp.audioTrack = -1
+            else if (trackType == C.TRACK_TYPE_TEXT) vp.spuTrack = -1
+            return
+        }
         val selector = trackSelector ?: return
         selector.parameters = selector.buildUponParameters()
             .setTrackTypeDisabled(trackType, true)
@@ -527,6 +734,18 @@ class RinoxPlayerEngine(private val context: Context) {
     }
 
     fun release() {
+        try {
+            vlcPlayer?.stop()
+            if (vlcPlayer?.vlcVout?.areViewsAttached() == true) {
+                vlcPlayer?.detachViews()
+            }
+            vlcPlayer?.release()
+            vlcPlayer = null
+        } catch (_: Exception) {}
+        try {
+            libVlc?.release()
+            libVlc = null
+        } catch (_: Exception) {}
         try {
             nativeEqualizer?.enabled = false
             nativeEqualizer?.release()
