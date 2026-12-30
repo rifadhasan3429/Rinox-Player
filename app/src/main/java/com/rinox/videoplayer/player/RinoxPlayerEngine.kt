@@ -22,7 +22,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import java.io.File
 import java.util.Locale
@@ -86,6 +88,7 @@ class RinoxPlayerEngine(private val context: Context) {
             null
         }
     }
+
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
         val lower = fileNameOrUri.lowercase()
         return when {
@@ -163,6 +166,7 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
+
     fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
@@ -188,19 +192,24 @@ class RinoxPlayerEngine(private val context: Context) {
             .setExtensionRendererMode(extMode)
             .setEnableDecoderFallback(true)
             .forceEnableMediaCodecAsynchronousQueueing()
-            .setAllowedVideoJoiningTimeMs(150L)
+            .setAllowedVideoJoiningTimeMs(50L)
 
         val lowRam = isLowMemoryDevice()
         val minBufMs = if (lowRam) 6_000 else 10_000
         val maxBufMs = if (lowRam) 22_000 else 40_000
-        val playbackStartMs = if (smoothPerformanceMode) 700 else 450
-        val rebufferMs = 150
+        val playbackStartMs = if (smoothPerformanceMode) 500 else 300
+        val rebufferMs = 100
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
             .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
 
         val selector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
@@ -222,6 +231,7 @@ class RinoxPlayerEngine(private val context: Context) {
             .build()
 
         val player = ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
@@ -335,6 +345,7 @@ class RinoxPlayerEngine(private val context: Context) {
         exoPlayer = player
         return player
     }
+
     fun prepareMedia(
         uri: Uri,
         videoPath: String,
@@ -544,3 +555,4 @@ class RinoxPlayerEngine(private val context: Context) {
         } catch (_: Exception) {}
     }
 }
+
