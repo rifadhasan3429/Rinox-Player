@@ -347,8 +347,6 @@ fun VideoPlayerScreen(
     val videoKey = remember(currentVideo.path) { currentVideo.path.hashCode().toString() }
 
     val engine = remember { RinoxPlayerEngine(context) }
-    var seekDiagBanner by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(engine) { engine.onSeekDiagMeasured = { msg -> seekDiagBanner = msg } }
     var activePlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
     var isSurfaceDetachedForBg by remember { mutableStateOf(false) }
@@ -1294,20 +1292,6 @@ fun VideoPlayerScreen(
             isMuted = isMuted,
             isInPipMode = isInPipMode
         )
-
-        if (seekDiagBanner != null && !isInPipMode) {
-            Text(
-                text = seekDiagBanner!!,
-                color = Color.Yellow,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp, start = 12.dp)
-                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            )
         }
 
         LiquidGlassFeedbackPill(
@@ -1734,12 +1718,11 @@ fun VideoPlayerScreen(
                         durationState = durationState,
                         seekBarFlat = seekBarFlat,
                         showRemainingTime = showRemainingTime,
-                        onSeek = { pos ->
-                            engine.markSeekStart()
+                            onSeek = { pos ->
                             currentPosState.longValue = pos
                             activePlayer?.seekTo(pos)
                         },
-
+                            
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
 
@@ -1850,9 +1833,9 @@ fun VideoPlayerScreen(
                                         .size(30.dp)
                                         .clip(CircleShape)
                                         .clickable {
-                                            val next = (zoomScaleState.floatValue - 0.05f).coerceAtLeast(1.0f)
+                                            val next = (zoomScaleState.floatValue - 0.05f).coerceAtLeast(0.5f)
                                             zoomScaleState.floatValue = next
-                                            if (next <= 1f) {
+                                            if (abs(next - 1f) < 0.01f) {
                                                 panXState.floatValue = 0f
                                                 panYState.floatValue = 0f
                                             }
