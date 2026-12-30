@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -47,6 +48,21 @@ class RinoxPlayerEngine(private val context: Context) {
     private var ioRecoveryAttempts: Int = 0
     private var openingSkipAttemptIndex: Int = 0
     private val openingSkipProbesMs = longArrayOf(3_000L, 6_000L, 10_000L, 15_000L)
+
+    // Diagnostic seek timestamps (elapsedRealtime ms)
+    private var diagSeekCmdAtMs: Long = 0L
+    private var diagSeekDiscAtMs: Long = 0L
+    private var diagSeekReadyAtMs: Long = 0L
+    private var diagPendingReport: Boolean = false
+    var onSeekDiagMeasured: ((String) -> Unit)? = null
+
+    fun markSeekStart() {
+        val now = SystemClock.elapsedRealtime()
+        diagSeekCmdAtMs = now
+        diagSeekDiscAtMs = 0L
+        diagSeekReadyAtMs = 0L
+        diagPendingReport = true
+    }
 
     fun resetRecoveryState() {
         ioRecoveryAttempts = 0
@@ -163,7 +179,6 @@ class RinoxPlayerEngine(private val context: Context) {
         activeDecoderMode = decoderMode
 
         val extMode = when (decoderMode) {
-            // SW prioritizes bundled FFmpeg; HW+ enables FFmpeg fallback alongside HW; HW uses pure platform MediaCodec.
             "SW" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             "HW+" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
             else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
@@ -179,7 +194,6 @@ class RinoxPlayerEngine(private val context: Context) {
         val minBufMs = if (lowRam) 6_000 else 10_000
         val maxBufMs = if (lowRam) 22_000 else 40_000
         val playbackStartMs = if (smoothPerformanceMode) 700 else 450
-        // Resume promptly after a seek-induced rebuffer while keeping startup and back-buffer safe for 10-bit HEVC/x265 streams.
         val rebufferMs = 150
 
         val loadControl = DefaultLoadControl.Builder()
@@ -224,6 +238,10 @@ class RinoxPlayerEngine(private val context: Context) {
                 reason: Int
             ) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (diagPendingReport && diagSeekDiscAtMs == 0L) {
+                        diagSeekDiscAtMs = now
+                    }
                     Log.d(
                         "RinoxSeekTrace",
                         "seek complete old=${oldPosition.positionMs} new=${newPosition.positionMs} state=${player.playbackState} isPlaying=${player.isPlaying}"
@@ -232,18 +250,30 @@ class RinoxPlayerEngine(private val context: Context) {
             }
 
             override fun onRenderedFirstFrame() {
-                Log.d(
-                    "RinoxSeekTrace",
-                    "renderedFirstFrame position=${player.currentPosition} state=${player.playbackState} isPlaying=${player.isPlaying}"
-                )
+                val now = SystemClock.elapsedRealtime()
+                if (diagPendingReport && diagSeekCmdAtMs > 0L) {
+                    diagPendingReport = false
+                    val totalMs = now - diagSeekCmdAtMs
+                    val discMs = if (diagSeekDiscAtMs > 0L) (diagSeekDiscAtMs - diagSeekCmdAtMs) else -1L
+                    val readyMs = if (diagSeekReadyAtMs > 0L) (diagSeekReadyAtMs - diagSeekCmdAtMs) else -1L
+                    val frameWaitMs = if (diagSeekReadyAtMs > 0L) (now - diagSeekReadyAtMs) else -1L
+                    val vCodec = player.videoFormat?.sampleMimeType?.substringAfter("/") ?: "?"
+                    val summary = "[$activeDecoderMode|$vCodec] Total:${totalMs}ms | Disc:${discMs}ms | Ready:${readyMs}ms | Frame:${frameWaitMs}ms"
+                    Log.d("RinoxSeekTrace", summary)
+                    onSeekDiagMeasured?.invoke(summary)
+                }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                val now = SystemClock.elapsedRealtime()
                 Log.d(
                     "RinoxSeekTrace",
                     "playbackState=$playbackState position=${player.currentPosition} isPlaying=${player.isPlaying} playWhenReady=${player.playWhenReady}"
                 )
                 if (playbackState == Player.STATE_READY) {
+                    if (diagPendingReport && diagSeekReadyAtMs == 0L) {
+                        diagSeekReadyAtMs = now
+                    }
                     ioRecoveryAttempts = 0
                     player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
                 } else if (playbackState == Player.STATE_ENDED) {
