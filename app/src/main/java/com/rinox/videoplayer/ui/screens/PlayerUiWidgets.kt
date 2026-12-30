@@ -123,18 +123,9 @@ internal fun BoxScope.LiquidGlassFeedbackPill(
             .statusBarsPadding()
             .padding(top = 56.dp, start = 20.dp, end = 20.dp)
     ) {
-        val rimBrush = Brush.horizontalGradient(
-            colors = if (feedbackState.isError) {
-                listOf(Color(0x99FF5252), Color(0x52FFFFFF), Color(0x99FF5252))
-            } else {
-                listOf(Color(0x9900E5FF), Color(0x66FFFFFF), Color(0x992196F3))
-            }
-        )
         Row(
             modifier = Modifier
-                .clip(CircleShape)
-                .background(Color(0xD60E1420))
-                .border(width = 1.dp, brush = rimBrush, shape = CircleShape)
+                .liquidGlassSurface(shape = CircleShape)
                 .padding(horizontal = 16.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
