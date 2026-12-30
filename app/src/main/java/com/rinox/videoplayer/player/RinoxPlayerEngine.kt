@@ -173,7 +173,7 @@ class RinoxPlayerEngine(private val context: Context) {
         val renderersFactory = NextRenderersFactory(context)
             .setExtensionRendererMode(extMode)
             .setEnableDecoderFallback(true)
-            .setAllowedVideoJoiningTimeMs(5000L)
+            .setAllowedVideoJoiningTimeMs(500L)
 
         val lowRam = isLowMemoryDevice()
         val minBufMs = if (lowRam) 8_000 else 15_000
