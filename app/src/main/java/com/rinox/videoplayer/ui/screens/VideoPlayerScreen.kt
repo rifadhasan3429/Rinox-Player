@@ -2947,31 +2947,19 @@ private fun IsolatedPlayerSeekBar(
     val durationMs = durationState.longValue.coerceAtLeast(1L)
     var isDragging by remember { mutableStateOf(false) }
     var previewPositionMs by remember { mutableLongStateOf(currentPosMs) }
-    var lastLiveSeekAtMs by remember { mutableLongStateOf(0L) }
     val displayedPositionMs = if (isDragging) previewPositionMs else currentPosMs
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(FormatUtils.formatDuration(displayedPositionMs), color = Color.White, fontSize = 12.sp)
         Slider(
             value = displayedPositionMs.coerceIn(0L, durationMs).toFloat(),
             onValueChange = { pos ->
-                val targetPosition = pos.toLong().coerceIn(0L, durationMs)
-                previewPositionMs = targetPosition
+                previewPositionMs = pos.toLong().coerceIn(0L, durationMs)
                 isDragging = true
-
-                // Live scrubbing: update the real video periodically while dragging.
-                // A wider interval avoids flooding slower decoders with overlapping seeks.
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (lastLiveSeekAtMs == 0L || now - lastLiveSeekAtMs >= 350L) {
-                    lastLiveSeekAtMs = now
-                    onSeek(targetPosition)
-                }
             },
             onValueChangeFinished = {
                 if (isDragging) {
                     val targetPosition = previewPositionMs.coerceIn(0L, durationMs)
                     isDragging = false
-                    lastLiveSeekAtMs = 0L
-                    // Always commit the exact final position when the user releases.
                     onSeek(targetPosition)
                 }
             },
