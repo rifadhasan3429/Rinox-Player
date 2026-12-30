@@ -163,13 +163,9 @@ class RinoxPlayerEngine(private val context: Context) {
         activeDecoderMode = decoderMode
 
         val extMode = when (decoderMode) {
-            // SW prioritizes the bundled FFmpeg path. HW+ keeps Android codecs
-            // first but enables FFmpeg when the platform cannot handle a format.
             "SW" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             "HW+" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-            // Also expose FFmpeg in normal HW mode: HEVC Main10 and other
-            // unsupported profiles can then use the extension renderer.
-            else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
         }
 
         val renderersFactory = NextRenderersFactory(context)
@@ -182,7 +178,7 @@ class RinoxPlayerEngine(private val context: Context) {
         val maxBufMs = if (lowRam) 25_000 else 50_000
         val playbackStartMs = if (smoothPerformanceMode) 1_000 else 650
         // Resume promptly after a seek-induced rebuffer while retaining the existing start-up buffer policy.
-        val rebufferMs = 300
+        val rebufferMs = 100
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
