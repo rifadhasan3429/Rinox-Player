@@ -21,9 +21,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import java.io.File
 import java.util.Locale
@@ -178,22 +176,17 @@ class RinoxPlayerEngine(private val context: Context) {
             .setAllowedVideoJoiningTimeMs(150L)
 
         val lowRam = isLowMemoryDevice()
-        val minBufMs = if (lowRam) 4_000 else 6_000
-        val maxBufMs = if (lowRam) 18_000 else 30_000
-        val playbackStartMs = if (smoothPerformanceMode) 650 else 400
-        // Resume promptly after a seek-induced rebuffer while keeping startup and back-buffer safe for large MKV/HEVC files.
-        val rebufferMs = 150
+        val minBufMs = if (lowRam) 8_000 else 15_000
+        val maxBufMs = if (lowRam) 25_000 else 50_000
+        val playbackStartMs = if (smoothPerformanceMode) 1_000 else 650
+        // Retain baseline buffer thresholds so 10-bit HEVC/x265 streams remain stable while resuming promptly.
+        val rebufferMs = 300
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
             .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-
-        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
 
         val selector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
@@ -215,14 +208,13 @@ class RinoxPlayerEngine(private val context: Context) {
             .build()
 
         val player = ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(pauseOnHeadphoneUnplug)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
             .setSeekParameters(SeekParameters.PREVIOUS_SYNC)
-            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+            .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
             .build()
 
         player.addListener(object : Player.Listener {
@@ -237,6 +229,13 @@ class RinoxPlayerEngine(private val context: Context) {
                         "seek complete old=${oldPosition.positionMs} new=${newPosition.positionMs} state=${player.playbackState} isPlaying=${player.isPlaying}"
                     )
                 }
+            }
+
+            override fun onRenderedFirstFrame() {
+                Log.d(
+                    "RinoxSeekTrace",
+                    "renderedFirstFrame position=${player.currentPosition} state=${player.playbackState} isPlaying=${player.isPlaying}"
+                )
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
