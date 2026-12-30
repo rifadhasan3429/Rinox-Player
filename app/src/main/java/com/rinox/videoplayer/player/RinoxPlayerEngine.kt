@@ -213,7 +213,7 @@ class RinoxPlayerEngine(private val context: Context) {
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(pauseOnHeadphoneUnplug)
             .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .setSeekParameters(SeekParameters.PREVIOUS_SYNC)
             .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
             .build()
 
@@ -238,7 +238,7 @@ class RinoxPlayerEngine(private val context: Context) {
                 )
                 if (playbackState == Player.STATE_READY) {
                     ioRecoveryAttempts = 0
-                    player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                    player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
                 }
