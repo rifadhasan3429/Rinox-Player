@@ -5,6 +5,7 @@ import android.content.Context
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -46,12 +47,24 @@ class RinoxPlayerEngine(private val context: Context) {
     private var nativeEqualizer: Equalizer? = null
     var activeDecoderMode: String = "HW"
         private set
+
     private var ioRecoveryAttempts: Int = 0
+    private var glitchAnchorPosMs: Long = -1L
+    private var lastRecoveredAtMs: Long = 0L
+    private val corruptSkipOffsetsMs = longArrayOf(
+        1_000L, 2_000L, 4_000L, 7_000L, 10_000L, 15_000L, 22_000L, 30_000L,
+        45_000L, 60_000L, 90_000L, 150_000L, 240_000L, 360_000L, 600_000L, 900_000L
+    )
+
     private var openingSkipAttemptIndex: Int = 0
-    private val openingSkipProbesMs = longArrayOf(3_000L, 6_000L, 10_000L, 15_000L)
+    private val openingSkipProbesMs = longArrayOf(
+        1_500L, 3_000L, 5_000L, 8_000L, 12_000L, 18_000L, 25_000L, 35_000L, 50_000L, 75_000L
+    )
 
     fun resetRecoveryState() {
         ioRecoveryAttempts = 0
+        glitchAnchorPosMs = -1L
+        lastRecoveredAtMs = 0L
         openingSkipAttemptIndex = 0
     }
 
@@ -59,7 +72,7 @@ class RinoxPlayerEngine(private val context: Context) {
         val player = exoPlayer ?: return null
         if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
         val candidatePos = openingSkipProbesMs[openingSkipAttemptIndex]
-        val safeMax = if (knownDurationMs > 20_000L) (knownDurationMs / 3L).coerceAtMost(30_000L) else 0L
+        val safeMax = if (knownDurationMs > 20_000L) (knownDurationMs / 2L).coerceAtMost(90_000L) else 0L
         if (safeMax <= 2_500L || candidatePos > safeMax) return null
         openingSkipAttemptIndex += 1
         return try {
@@ -72,7 +85,6 @@ class RinoxPlayerEngine(private val context: Context) {
             null
         }
     }
-
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
         val lower = fileNameOrUri.lowercase()
         return when {
@@ -150,7 +162,6 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
-
     fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
@@ -245,7 +256,9 @@ class RinoxPlayerEngine(private val context: Context) {
                     "playbackState=$playbackState position=${player.currentPosition} isPlaying=${player.isPlaying} playWhenReady=${player.playWhenReady}"
                 )
                 if (playbackState == Player.STATE_READY) {
-                    ioRecoveryAttempts = 0
+                    if (ioRecoveryAttempts > 0) {
+                        lastRecoveredAtMs = SystemClock.elapsedRealtime()
+                    }
                     player.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
                 } else if (playbackState == Player.STATE_ENDED) {
                     onVideoEnded()
@@ -262,7 +275,16 @@ class RinoxPlayerEngine(private val context: Context) {
             override fun onPlayerError(error: PlaybackException) {
                 val curPos = player.currentPosition.coerceAtLeast(0L)
                 val effectiveDur = if (player.duration > 0L) player.duration else knownDurationMs
-                val isOpeningCorruptCandidate = curPos < 15_000L && effectiveDur > 20_000L && (
+                val now = SystemClock.elapsedRealtime()
+
+                // If previous recovery played cleanly for > 3 seconds, reset anchor for a new corrupt spot later in the movie.
+                if (ioRecoveryAttempts > 0 && lastRecoveredAtMs > 0L && (now - lastRecoveredAtMs) > 3_000L) {
+                    ioRecoveryAttempts = 0
+                    glitchAnchorPosMs = -1L
+                    lastRecoveredAtMs = 0L
+                }
+
+                val isOpeningCorruptCandidate = curPos < 15_000L && glitchAnchorPosMs < 0L && effectiveDur > 20_000L && (
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
                         error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
                         error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
@@ -277,18 +299,34 @@ class RinoxPlayerEngine(private val context: Context) {
                     }
                 }
 
-                val isIoError = error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
-                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
-                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+                val isRecoverableMidStreamError =
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                        (curPos > 15_000L && error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED)
 
-                if (isIoError && ioRecoveryAttempts < 3) {
+                if (isRecoverableMidStreamError && ioRecoveryAttempts < corruptSkipOffsetsMs.size) {
+                    if (glitchAnchorPosMs < 0L) {
+                        glitchAnchorPosMs = curPos
+                    }
+                    val skipOffset = corruptSkipOffsetsMs[ioRecoveryAttempts]
                     ioRecoveryAttempts += 1
-                    onIoGlitchRecover(curPos)
+                    val nextTargetPos = glitchAnchorPosMs + skipOffset
+
+                    if (effectiveDur > 15_000L && nextTargetPos >= (effectiveDur - 10_000L)) {
+                        resetRecoveryState()
+                        onVideoEnded()
+                        return
+                    }
+
+                    player.setSeekParameters(SeekParameters.NEXT_SYNC)
+                    onIoGlitchRecover(nextTargetPos)
                     return
                 }
 
+                resetRecoveryState()
                 when (activeDecoderMode) {
                     "HW" -> onErrorFallback("HW+")
                     "HW+" -> onErrorFallback("SW")
@@ -306,7 +344,6 @@ class RinoxPlayerEngine(private val context: Context) {
         exoPlayer = player
         return player
     }
-
     fun prepareMedia(
         uri: Uri,
         videoPath: String,
@@ -516,4 +553,3 @@ class RinoxPlayerEngine(private val context: Context) {
         } catch (_: Exception) {}
     }
 }
-
