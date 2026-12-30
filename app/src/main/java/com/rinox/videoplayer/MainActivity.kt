@@ -1682,82 +1682,37 @@ fun RinoxAppContent(
     }
 
     if (isDownloadingUpdate) {
-        AlertDialog(
-            onDismissRequest = {},
-            containerColor = dialogBg,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = RinoxBlue)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Downloading Update...", color = textColor, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Please wait while Rinox Player downloads the update ($updateDownloadProgress%)", color = subTextColor, fontSize = 13.sp)
-                    LinearProgressIndicator(
-                        progress = { (updateDownloadProgress / 100f).coerceIn(0f, 1f) },
-                        color = RinoxBlue,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {}
-        )
+        PremiumUpdateProgressDialog(progress = updateDownloadProgress, accentColor = RinoxBlue)
     }
 
     availableUpdate?.let { rel ->
-        AlertDialog(
-            onDismissRequest = { availableUpdate = null },
-            containerColor = dialogBg,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = RinoxBlue)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("New Update Available! (${rel.tagName})", color = textColor, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("A new version of Rinox Player is available:", color = subTextColor, fontSize = 13.sp)
-                    Text(rel.releaseNotes, color = textColor, fontSize = 12.sp)
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val target = rel
-                        availableUpdate = null
-                        if (!GitHubUpdateChecker.canInstallUnknownApps(context)) {
-                            pendingInstallRelease = target
-                            Toast.makeText(context, "Please allow 'Install unknown apps' first", Toast.LENGTH_LONG).show()
-                            GitHubUpdateChecker.openInstallPermissionSettings(context)
-                        } else {
-                            isDownloadingUpdate = true
-                            updateDownloadProgress = 0
-                            scope.launch {
-                                GitHubUpdateChecker.downloadAndInstallInApp(
-                                    context = context,
-                                    release = target,
-                                    onProgress = { pct -> updateDownloadProgress = pct },
-                                    onFinished = { _, msg ->
-                                        isDownloadingUpdate = false
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                    }
-                                )
+        PremiumUpdateDialog(
+            release = rel,
+            onDismiss = { availableUpdate = null },
+            onUpdate = {
+                val target = rel
+                availableUpdate = null
+                if (!GitHubUpdateChecker.canInstallUnknownApps(context)) {
+                    pendingInstallRelease = target
+                    Toast.makeText(context, "Please allow 'Install unknown apps' first", Toast.LENGTH_LONG).show()
+                    GitHubUpdateChecker.openInstallPermissionSettings(context)
+                } else {
+                    isDownloadingUpdate = true
+                    updateDownloadProgress = 0
+                    scope.launch {
+                        GitHubUpdateChecker.downloadAndInstallInApp(
+                            context = context,
+                            release = target,
+                            onProgress = { pct -> updateDownloadProgress = pct },
+                            onFinished = { _, msg ->
+                                isDownloadingUpdate = false
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
-                ) {
-                    Text("Update Now", color = Color.White, fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { availableUpdate = null }) {
-                    Text("Later", color = Color.Gray)
-                }
-            }
+            accentColor = RinoxBlue
         )
     }
 
