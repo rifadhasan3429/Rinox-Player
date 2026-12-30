@@ -101,4 +101,5 @@ dependencies {
     implementation("androidx.media3:media3-session:$media3Version")
 
     implementation("io.github.anilbeesetti:nextlib-media3ext:1.7.1-0.9.0")
+    implementation("org.videolan.android:libvlc-all:3.6.0")
 }
