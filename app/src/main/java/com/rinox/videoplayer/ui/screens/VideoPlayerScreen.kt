@@ -347,6 +347,8 @@ fun VideoPlayerScreen(
     val videoKey = remember(currentVideo.path) { currentVideo.path.hashCode().toString() }
 
     val engine = remember { RinoxPlayerEngine(context) }
+    var seekDiagBanner by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(engine) { engine.onSeekDiagMeasured = { msg -> seekDiagBanner = msg } }
     var activePlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
     var isSurfaceDetachedForBg by remember { mutableStateOf(false) }
@@ -1284,7 +1286,7 @@ fun VideoPlayerScreen(
             )
         }
 
-        IsolatedEdgeHudLayer(
+            IsolatedEdgeHudLayer(
             activeEdgeHudState = activeEdgeHudState,
             edgeHudVisibleState = edgeHudVisibleState,
             smoothVolumeState = smoothVolumeState,
@@ -1293,8 +1295,23 @@ fun VideoPlayerScreen(
             isInPipMode = isInPipMode
         )
 
+        if (seekDiagBanner != null && !isInPipMode) {
+            Text(
+                text = seekDiagBanner!!,
+                color = Color.Yellow,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, start = 12.dp)
+                    .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(6.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+        }
+
         LiquidGlassFeedbackPill(
-            feedbackState = feedbackState,
+        feedbackState = feedbackState,
             isInPipMode = isInPipMode
         )
 
@@ -1712,15 +1729,17 @@ fun VideoPlayerScreen(
                             )
                         }
                     }
-                    IsolatedPlayerSeekBar(
+                        IsolatedPlayerSeekBar(
                         currentPosState = currentPosState,
                         durationState = durationState,
                         seekBarFlat = seekBarFlat,
                         showRemainingTime = showRemainingTime,
                         onSeek = { pos ->
+                            engine.markSeekStart()
                             currentPosState.longValue = pos
                             activePlayer?.seekTo(pos)
                         },
+
                         onToggleRemaining = { showRemainingTime = !showRemainingTime }
                     )
 
