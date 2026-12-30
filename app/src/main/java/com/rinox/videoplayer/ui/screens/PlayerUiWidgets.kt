@@ -119,9 +119,9 @@ internal fun BoxScope.LiquidGlassFeedbackPill(
         enter = fadeIn() + scaleIn(initialScale = 0.94f),
         exit = fadeOut() + scaleOut(targetScale = 0.94f),
         modifier = Modifier
-            .align(Alignment.TopCenter)
-            .statusBarsPadding()
-            .padding(top = 56.dp, start = 20.dp, end = 20.dp)
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(bottom = 118.dp, start = 20.dp, end = 20.dp)
     ) {
         Row(
             modifier = Modifier
