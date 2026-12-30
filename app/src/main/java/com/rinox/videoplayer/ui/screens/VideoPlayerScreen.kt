@@ -1292,7 +1292,6 @@ fun VideoPlayerScreen(
             isMuted = isMuted,
             isInPipMode = isInPipMode
         )
-        }
 
         LiquidGlassFeedbackPill(
         feedbackState = feedbackState,
