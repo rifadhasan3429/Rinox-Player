@@ -22,9 +22,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import java.io.File
 import java.util.Locale
@@ -52,8 +50,9 @@ class RinoxPlayerEngine(private val context: Context) {
     private var glitchAnchorPosMs: Long = -1L
     private var lastRecoveredAtMs: Long = 0L
     private val corruptSkipOffsetsMs = longArrayOf(
-        1_000L, 2_000L, 4_000L, 7_000L, 10_000L, 15_000L, 22_000L, 30_000L,
-        45_000L, 60_000L, 90_000L, 150_000L, 240_000L, 360_000L, 600_000L, 900_000L
+        1_000L, 2_000L, 3_000L, 5_000L, 8_000L, 12_000L, 17_000L, 23_000L, 30_000L, 40_000L,
+        55_000L, 75_000L, 100_000L, 135_000L, 180_000L, 240_000L,
+        330_000L, 450_000L, 630_000L, 900_000L
     )
 
     private var openingSkipAttemptIndex: Int = 0
@@ -187,24 +186,19 @@ class RinoxPlayerEngine(private val context: Context) {
             .setExtensionRendererMode(extMode)
             .setEnableDecoderFallback(true)
             .forceEnableMediaCodecAsynchronousQueueing()
-            .setAllowedVideoJoiningTimeMs(50L)
+            .setAllowedVideoJoiningTimeMs(150L)
 
         val lowRam = isLowMemoryDevice()
         val minBufMs = if (lowRam) 6_000 else 10_000
         val maxBufMs = if (lowRam) 22_000 else 40_000
-        val playbackStartMs = if (smoothPerformanceMode) 500 else 300
-        val rebufferMs = 100
+        val playbackStartMs = if (smoothPerformanceMode) 700 else 450
+        val rebufferMs = 150
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
             .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
-
-        val extractorsFactory = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true)
-
-        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
 
         val selector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
@@ -226,7 +220,6 @@ class RinoxPlayerEngine(private val context: Context) {
             .build()
 
         val player = ExoPlayer.Builder(context, renderersFactory)
-            .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
@@ -277,7 +270,6 @@ class RinoxPlayerEngine(private val context: Context) {
                 val effectiveDur = if (player.duration > 0L) player.duration else knownDurationMs
                 val now = SystemClock.elapsedRealtime()
 
-                // If previous recovery played cleanly for > 3 seconds, reset anchor for a new corrupt spot later in the movie.
                 if (ioRecoveryAttempts > 0 && lastRecoveredAtMs > 0L && (now - lastRecoveredAtMs) > 3_000L) {
                     ioRecoveryAttempts = 0
                     glitchAnchorPosMs = -1L
