@@ -155,7 +155,7 @@ class VideoRepository(private val context: Context) {
             cacheFile.writeText(arr.toString())
         } catch (_: Exception) {}
     }
-    private fun extractAccurateFps(path: String, sizeBytes: Long, dateAddedSec: Long, mediaStoreFps: Float, skipHeavyRetriever: Boolean): Double? {
+    private fun extractAccurateFps(path: String, sizeBytes: Long, dateAddedSec: Long, mediaStoreFps: Float, skipHeavyRetriever: Boolean, skipExtraction: Boolean): Double? {
         if (mediaStoreFps > 0f && mediaStoreFps <= 240f) {
             return mediaStoreFps.toDouble()
         }
@@ -164,6 +164,9 @@ class VideoRepository(private val context: Context) {
             val cached = fpsCachePrefs.getFloat(cacheKey, -1f)
             return if (cached > 0f && cached <= 240f) cached.toDouble() else null
         }
+        // Keep the first permission-granted library scan lightweight. FPS extraction
+        // can open every media file and is performed during the follow-up background scan.
+        if (skipExtraction) return null
 
         var detected: Double? = null
         val extractor = MediaExtractor()
@@ -219,7 +222,8 @@ class VideoRepository(private val context: Context) {
         settingsManager: SettingsManager,
         viewMode: BrowserViewMode = BrowserViewMode.ALL_FOLDERS,
         sortOption: SortOption = SortOption.TITLE,
-        sortDirection: SortDirection = SortDirection.ASCENDING
+        sortDirection: SortDirection = SortDirection.ASCENDING,
+        skipFpsExtraction: Boolean = false
     ): Pair<List<VideoFolder>, List<VideoItem>> = withContext(Dispatchers.IO) {
         val allVideos = mutableListOf<VideoItem>()
         val positionPrefs = context.getSharedPreferences("rinox_positions", Context.MODE_PRIVATE)
@@ -298,7 +302,7 @@ class VideoRepository(private val context: Context) {
                     val mime = cursor.getString(mimeCol) ?: "video/mp4"
                     val rawFps = if (fpsCol >= 0) cursor.getFloat(fpsCol) else 0f
                     val contentUri = ContentUris.withAppendedId(collection, id)
-                    val accurateFps = extractAccurateFps(path, size, dateAdded, rawFps, skipHeavyRetriever = lowEnd)
+                    val accurateFps = extractAccurateFps(path, size, dateAdded, rawFps, skipHeavyRetriever = lowEnd, skipExtraction = skipFpsExtraction)
                     val savedPos = (allPositions[path] as? Long) ?: 0L
 
                     allVideos.add(
