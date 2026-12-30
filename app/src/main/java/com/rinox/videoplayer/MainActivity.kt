@@ -331,6 +331,7 @@ fun RinoxAppContent(
     fun refreshMedia(silent: Boolean = false, userPullRefresh: Boolean = false) {
         if (!hasPermission) return
         scope.launch {
+            var coldStartWithoutCache = false
             if (userPullRefresh) {
                 isManualRefreshing = true
             } else if (!silent && folders.isEmpty() && allVideos.isEmpty()) {
@@ -344,15 +345,21 @@ fun RinoxAppContent(
                     isLoading = false
                 } else {
                     isLoading = true
+                    coldStartWithoutCache = true
                 }
             }
 
+            val scanSettings = settings
+            val scanViewMode = viewMode
+            val scanSortOption = sortOption
+            val scanSortDirection = sortDirection
             val (loadedFolders, loadedVideos) = repository.loadAllMedia(
-                settings = settings,
+                settings = scanSettings,
                 settingsManager = settingsManager,
-                viewMode = viewMode,
-                sortOption = sortOption,
-                sortDirection = sortDirection
+                viewMode = scanViewMode,
+                sortOption = scanSortOption,
+                sortDirection = scanSortDirection,
+                skipFpsExtraction = coldStartWithoutCache
             )
             folders = loadedFolders
             allVideos = loadedVideos
@@ -373,6 +380,26 @@ fun RinoxAppContent(
             if (userPullRefresh) delay(350L)
             isLoading = false
             isManualRefreshing = false
+
+            // Show the library as soon as the lightweight scan finishes. Resolve any
+            // uncached FPS metadata afterwards, without holding the initial loading UI.
+            if (coldStartWithoutCache && hasPermission) {
+                val (enrichedFolders, enrichedVideos) = repository.loadAllMedia(
+                    settings = scanSettings,
+                    settingsManager = settingsManager,
+                    viewMode = scanViewMode,
+                    sortOption = scanSortOption,
+                    sortDirection = scanSortDirection,
+                    skipFpsExtraction = false
+                )
+                if (hasPermission) {
+                    folders = enrichedFolders
+                    allVideos = enrichedVideos
+                    if (openedFolder != null) {
+                        openedFolder = enrichedFolders.find { it.path == openedFolder?.path }
+                    }
+                }
+            }
         }
     }
 
