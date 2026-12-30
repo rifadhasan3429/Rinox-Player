@@ -163,9 +163,13 @@ class RinoxPlayerEngine(private val context: Context) {
         activeDecoderMode = decoderMode
 
         val extMode = when (decoderMode) {
+            // SW prioritizes the bundled FFmpeg path. HW+ keeps Android codecs
+            // first but enables FFmpeg when the platform cannot handle a format.
             "SW" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
             "HW+" -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-            else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            // Also expose FFmpeg in normal HW mode: HEVC Main10 and other
+            // unsupported profiles can then use the extension renderer.
+            else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
 
         val renderersFactory = NextRenderersFactory(context)
