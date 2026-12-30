@@ -1,8 +1,6 @@
 package com.rinox.videoplayer.ui.components
 
 import android.graphics.Bitmap
-import android.os.Build
-import android.util.Size
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -294,20 +292,9 @@ fun VideoThumbnailBox(
 
     LaunchedEffect(video.path) {
         bitmap = withContext(Dispatchers.IO) {
-            try {
-                val platformThumbnail = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !video.isPrivate) {
-                    try {
-                        context.contentResolver.loadThumbnail(video.uri, Size(320, 180), null)
-                    } catch (_: Exception) {
-                        null
-                    }
-                } else {
-                    null
-                }
-                platformThumbnail ?: FormatUtils.getVideoThumbnail(context, video.path)
-            } catch (_: Exception) {
-                null
-            }
+            // Keep thumbnail decoding off the main thread. FormatUtils tries the
+            // content provider, file thumbnail API and multiple retriever frames.
+            FormatUtils.getVideoThumbnail(context, video.path, video.uri)
         }
     }
 
