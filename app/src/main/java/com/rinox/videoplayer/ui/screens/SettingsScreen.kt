@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.rinox.videoplayer.data.AppSettings
+import com.rinox.videoplayer.ui.components.PremiumUpdateDialog
+import com.rinox.videoplayer.ui.components.PremiumUpdateProgressDialog
 import com.rinox.videoplayer.ui.theme.*
 import com.rinox.videoplayer.utils.GitHubReleaseInfo
 import com.rinox.videoplayer.utils.GitHubUpdateChecker
@@ -430,72 +432,37 @@ fun SettingsScreen(
         )
     }
     if (isDownloadingUpdate) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = RinoxBlue)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Downloading Update...", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Please wait while Rinox Player downloads the update ($updateDownloadProgress%)", fontSize = 13.sp, color = textSub)
-                    LinearProgressIndicator(
-                        progress = { (updateDownloadProgress / 100f).coerceIn(0f, 1f) },
-                        color = RinoxBlue,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {}
-        )
+        PremiumUpdateProgressDialog(progress = updateDownloadProgress, accentColor = RinoxBlue)
     }
 
     availableRelease?.let { rel ->
-        AlertDialog(
-            onDismissRequest = { availableRelease = null },
-            title = { Text("New Update Available! (${rel.tagName})", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("A newer version of Rinox Player is available:", fontSize = 13.sp)
-                    Text(rel.releaseNotes, fontSize = 12.sp, color = textSub)
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val target = rel
-                        availableRelease = null
-                        if (!GitHubUpdateChecker.canInstallUnknownApps(context)) {
-                            pendingInstallRelease = target
-                            Toast.makeText(context, "Please allow 'Install unknown apps' first", Toast.LENGTH_LONG).show()
-                            GitHubUpdateChecker.openInstallPermissionSettings(context)
-                        } else {
-                            isDownloadingUpdate = true
-                            updateDownloadProgress = 0
-                            scope.launch {
-                                GitHubUpdateChecker.downloadAndInstallInApp(
-                                    context = context,
-                                    release = target,
-                                    onProgress = { pct -> updateDownloadProgress = pct },
-                                    onFinished = { _, msg ->
-                                        isDownloadingUpdate = false
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                    }
-                                )
+        PremiumUpdateDialog(
+            release = rel,
+            onDismiss = { availableRelease = null },
+            onUpdate = {
+                val target = rel
+                availableRelease = null
+                if (!GitHubUpdateChecker.canInstallUnknownApps(context)) {
+                    pendingInstallRelease = target
+                    Toast.makeText(context, "Please allow 'Install unknown apps' first", Toast.LENGTH_LONG).show()
+                    GitHubUpdateChecker.openInstallPermissionSettings(context)
+                } else {
+                    isDownloadingUpdate = true
+                    updateDownloadProgress = 0
+                    scope.launch {
+                        GitHubUpdateChecker.downloadAndInstallInApp(
+                            context = context,
+                            release = target,
+                            onProgress = { pct -> updateDownloadProgress = pct },
+                            onFinished = { _, msg ->
+                                isDownloadingUpdate = false
+                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                             }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue)
-                ) {
-                    Text("Update Now", color = Color.White, fontWeight = FontWeight.Bold)
+                        )
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { availableRelease = null }) { Text("Later") }
-            }
+            accentColor = RinoxBlue
         )
     }
 }
