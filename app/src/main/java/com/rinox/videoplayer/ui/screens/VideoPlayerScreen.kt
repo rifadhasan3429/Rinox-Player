@@ -1111,6 +1111,7 @@ fun VideoPlayerScreen(
                                     lastTapTimestamp = now
                                     val targetPos = ((activePlayer?.currentPosition ?: 0L) + dir * settings.seekStepSeconds * 1000L)
                                         .coerceIn(0L, durationState.longValue)
+                                    engine.markSeekStart()
                                     activePlayer?.seekTo(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
@@ -1135,6 +1136,7 @@ fun VideoPlayerScreen(
                                         .coerceAtMost(100 * settings.seekStepSeconds)
                                     val targetPos = ((activePlayer?.currentPosition ?: 0L) + settings.seekStepSeconds * 1000L)
                                         .coerceIn(0L, durationState.longValue)
+                                    engine.markSeekStart()
                                     activePlayer?.seekTo(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
@@ -1147,6 +1149,7 @@ fun VideoPlayerScreen(
                                         .coerceAtLeast(-100 * settings.seekStepSeconds)
                                     val targetPos = ((activePlayer?.currentPosition ?: 0L) - settings.seekStepSeconds * 1000L)
                                         .coerceIn(0L, durationState.longValue)
+                                    engine.markSeekStart()
                                     activePlayer?.seekTo(targetPos)
                                     currentPosState.longValue = targetPos
                                     isTapSeekHud = true
@@ -1198,6 +1201,7 @@ fun VideoPlayerScreen(
                                     }
                                     if (brightnessChanged) settingsManager.savePlayerBrightness(smoothBrightnessState.floatValue)
                                     if (lockedMode == 3 && pendingSeekPos >= 0L) {
+                                        engine.markSeekStart()
                                         activePlayer?.seekTo(pendingSeekPos)
                                         currentPosState.longValue = pendingSeekPos
                                     }
@@ -1705,6 +1709,7 @@ fun VideoPlayerScreen(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.clickable {
+                                    engine.markSeekStart()
                                     activePlayer?.seekTo(0L)
                                     currentPosState.longValue = 0L
                                     showResumeBanner = false
@@ -1717,7 +1722,8 @@ fun VideoPlayerScreen(
                         durationState = durationState,
                         seekBarFlat = seekBarFlat,
                         showRemainingTime = showRemainingTime,
-                            onSeek = { pos ->
+                        onSeek = { pos ->
+                            engine.markSeekStart()
                             currentPosState.longValue = pos
                             activePlayer?.seekTo(pos)
                         },
@@ -2038,6 +2044,7 @@ fun VideoPlayerScreen(
                             IconButton(
                                 onClick = {
                                     audioSyncOffsetMs -= 100L
+                                    engine.markSeekStart()
                                     activePlayer?.let { it.seekTo((it.currentPosition - 100L).coerceAtLeast(0L)) }
                                 },
                                 modifier = Modifier.size(30.dp)
@@ -2052,6 +2059,7 @@ fun VideoPlayerScreen(
                             IconButton(
                                 onClick = {
                                     audioSyncOffsetMs += 100L
+                                    engine.markSeekStart()
                                     activePlayer?.let { it.seekTo((it.currentPosition + 100L).coerceAtMost(durationState.longValue)) }
                                 },
                                 modifier = Modifier.size(30.dp)
@@ -2164,6 +2172,7 @@ fun VideoPlayerScreen(
                                 onClick = {
                                     subSyncOffsetMs -= 100L
                                     playerStatePrefs.edit().putLong("sub_sync_$videoKey", subSyncOffsetMs).apply()
+                                    engine.markSeekStart()
                                     activePlayer?.let { it.seekTo((it.currentPosition - 100L).coerceAtLeast(0L)) }
                                 },
                                 modifier = Modifier.size(30.dp)
@@ -2179,6 +2188,7 @@ fun VideoPlayerScreen(
                                 onClick = {
                                     subSyncOffsetMs += 100L
                                     playerStatePrefs.edit().putLong("sub_sync_$videoKey", subSyncOffsetMs).apply()
+                                    engine.markSeekStart()
                                     activePlayer?.let { it.seekTo((it.currentPosition + 100L).coerceAtMost(durationState.longValue)) }
                                 },
                                 modifier = Modifier.size(30.dp)
