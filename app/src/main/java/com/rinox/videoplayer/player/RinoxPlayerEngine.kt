@@ -81,6 +81,16 @@ class RinoxPlayerEngine(private val context: Context) {
         openingSkipAttemptIndex = 0
     }
 
+    /** Called immediately before an intentional user seek. Keeps stale corruption
+     * recovery state from influencing the next normal seek or later I/O error.
+     */
+    fun markSeekStart() {
+        ioRecoveryAttempts = 0
+        glitchAnchorPosMs = -1L
+        lastRecoveredAtMs = 0L
+        exoPlayer?.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+    }
+
     fun trySkipDamagedOpeningSegment(knownDurationMs: Long): Long? {
         val player = exoPlayer ?: return null
         if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
