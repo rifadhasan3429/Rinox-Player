@@ -22,7 +22,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import java.io.File
 import java.util.Locale
@@ -45,20 +47,32 @@ class RinoxPlayerEngine(private val context: Context) {
     private var nativeEqualizer: Equalizer? = null
     var activeDecoderMode: String = "HW"
         private set
-
     private var ioRecoveryAttempts: Int = 0
     private var glitchAnchorPosMs: Long = -1L
     private var lastRecoveredAtMs: Long = 0L
     private val corruptSkipOffsetsMs = longArrayOf(
-        1_000L, 2_000L, 3_000L, 5_000L, 8_000L, 12_000L, 17_000L, 23_000L, 30_000L, 40_000L,
-        55_000L, 75_000L, 100_000L, 135_000L, 180_000L, 240_000L,
-        330_000L, 450_000L, 630_000L, 900_000L
+        1_000L, 2_000L, 3_000L, 4_000L, 5_000L, 6_000L, 7_000L, 8_000L, 9_000L, 10_000L,
+        30_000L, 40_000L, 50_000L, 60_000L, 70_000L, 80_000L, 90_000L, 100_000L, 110_000L, 120_000L,
+        130_000L, 140_000L, 150_000L, 160_000L, 170_000L, 180_000L, 190_000L, 200_000L, 210_000L, 220_000L,
+        230_000L, 240_000L, 250_000L, 260_000L, 270_000L, 280_000L, 290_000L, 300_000L, 310_000L, 320_000L,
+        330_000L, 340_000L, 350_000L, 360_000L, 370_000L, 380_000L, 390_000L, 400_000L, 410_000L, 420_000L,
+        430_000L, 440_000L, 450_000L, 460_000L, 470_000L, 480_000L, 490_000L, 500_000L, 510_000L, 520_000L,
+        530_000L, 540_000L, 550_000L, 560_000L, 570_000L, 580_000L, 590_000L, 600_000L, 610_000L, 620_000L,
+        630_000L, 640_000L, 650_000L, 660_000L, 670_000L, 680_000L, 690_000L, 700_000L, 710_000L, 720_000L,
+        730_000L, 740_000L, 750_000L, 760_000L, 770_000L, 780_000L, 790_000L, 800_000L, 810_000L, 820_000L,
+        830_000L, 840_000L, 850_000L, 860_000L, 870_000L, 880_000L, 890_000L, 900_000L, 910_000L, 920_000L,
+        930_000L, 940_000L, 950_000L, 960_000L, 970_000L, 980_000L, 990_000L, 1_000_000L, 1_010_000L, 1_020_000L,
+        1_030_000L, 1_040_000L, 1_050_000L, 1_060_000L, 1_070_000L, 1_080_000L, 1_090_000L, 1_100_000L, 1_110_000L, 1_120_000L,
+        1_130_000L, 1_140_000L, 1_150_000L, 1_160_000L, 1_170_000L, 1_180_000L, 1_190_000L, 1_200_000L, 1_210_000L, 1_220_000L,
+        1_230_000L, 1_240_000L, 1_250_000L, 1_260_000L, 1_270_000L, 1_280_000L, 1_290_000L, 1_300_000L, 1_310_000L, 1_320_000L,
+        1_330_000L, 1_340_000L, 1_350_000L, 1_360_000L, 1_370_000L, 1_380_000L, 1_390_000L, 1_400_000L, 1_410_000L, 1_420_000L,
+        1_430_000L, 1_440_000L, 1_450_000L, 1_460_000L, 1_470_000L, 1_480_000L, 1_490_000L, 1_500_000L, 1_510_000L, 1_520_000L,
+        1_530_000L, 1_540_000L, 1_550_000L, 1_560_000L, 1_570_000L, 1_580_000L, 1_590_000L, 1_600_000L, 1_610_000L, 1_620_000L,
+        1_630_000L, 1_640_000L, 1_650_000L, 1_660_000L, 1_670_000L, 1_680_000L, 1_690_000L, 1_700_000L, 1_710_000L, 1_720_000L,
+        1_730_000L, 1_740_000L, 1_750_000L, 1_760_000L, 1_770_000L, 1_780_000L, 1_790_000L, 1_800_000L
     )
-
     private var openingSkipAttemptIndex: Int = 0
-    private val openingSkipProbesMs = longArrayOf(
-        1_500L, 3_000L, 5_000L, 8_000L, 12_000L, 18_000L, 25_000L, 35_000L, 50_000L, 75_000L
-    )
+    private val openingSkipProbesMs = longArrayOf(3_000L, 6_000L, 10_000L, 15_000L)
 
     fun resetRecoveryState() {
         ioRecoveryAttempts = 0
@@ -71,7 +85,7 @@ class RinoxPlayerEngine(private val context: Context) {
         val player = exoPlayer ?: return null
         if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
         val candidatePos = openingSkipProbesMs[openingSkipAttemptIndex]
-        val safeMax = if (knownDurationMs > 20_000L) (knownDurationMs / 2L).coerceAtMost(90_000L) else 0L
+        val safeMax = if (knownDurationMs > 20_000L) (knownDurationMs / 3L).coerceAtMost(30_000L) else 0L
         if (safeMax <= 2_500L || candidatePos > safeMax) return null
         openingSkipAttemptIndex += 1
         return try {
@@ -84,6 +98,7 @@ class RinoxPlayerEngine(private val context: Context) {
             null
         }
     }
+
     fun detectSubtitleMimeType(fileNameOrUri: String): String {
         val lower = fileNameOrUri.lowercase()
         return when {
@@ -161,6 +176,7 @@ class RinoxPlayerEngine(private val context: Context) {
                 "${error.localizedMessage ?: "Playback interrupted"} (${error.errorCodeName})"
         }
     }
+
     fun buildPlayer(
         decoderMode: String,
         smoothPerformanceMode: Boolean = false,
@@ -186,19 +202,24 @@ class RinoxPlayerEngine(private val context: Context) {
             .setExtensionRendererMode(extMode)
             .setEnableDecoderFallback(true)
             .forceEnableMediaCodecAsynchronousQueueing()
-            .setAllowedVideoJoiningTimeMs(150L)
+            .setAllowedVideoJoiningTimeMs(50L)
 
         val lowRam = isLowMemoryDevice()
         val minBufMs = if (lowRam) 6_000 else 10_000
         val maxBufMs = if (lowRam) 22_000 else 40_000
-        val playbackStartMs = if (smoothPerformanceMode) 700 else 450
-        val rebufferMs = 150
+        val playbackStartMs = if (smoothPerformanceMode) 500 else 300
+        val rebufferMs = 100
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(minBufMs, maxBufMs, playbackStartMs, rebufferMs)
             .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+
+        val mediaSourceFactory = DefaultMediaSourceFactory(context, extractorsFactory)
 
         val selector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
@@ -220,6 +241,7 @@ class RinoxPlayerEngine(private val context: Context) {
             .build()
 
         val player = ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
             .setTrackSelector(selector)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
@@ -336,6 +358,7 @@ class RinoxPlayerEngine(private val context: Context) {
         exoPlayer = player
         return player
     }
+
     fun prepareMedia(
         uri: Uri,
         videoPath: String,
@@ -545,3 +568,4 @@ class RinoxPlayerEngine(private val context: Context) {
         } catch (_: Exception) {}
     }
 }
+
