@@ -2,19 +2,19 @@
 
 # Rinox Player
 
-[![GitHub release](https://shields.io)](https://github.com)
-[![GitHub downloads](https://shields.io)](https://github.com)
-[![GitHub stars](https://shields.io)](https://github.com)
-[![Orion Store](https://shields.io)](https://github.com)
-[![License](https://shields.io)](LICENSE)
+[![GitHub release][release-badge]][releases-url]
+[![Orion Store][orion-badge]][releases-url]
+[![GitHub downloads][downloads-badge]][releases-url]
+[![GitHub stars][stars-badge]][stargazers-url]
+[![License][license-badge]](LICENSE)
 
 Rinox Player is a modern Android video player written in Kotlin with Jetpack Compose and Material 3. Powered by AndroidX Media3 and NextLib FFmpeg extensions, it offers smooth local playback, online subtitle discovery with AI-assisted translation, audio customization, and a PIN-protected Privacy Vault.
 
 <a href="https://github.com">
-  <img src="https://shields.io" height="42" alt="Get it on GitHub Releases" />
+  <img src="https://shields.io" height="45" alt="Get it on GitHub Releases" />
 </a>
 <a href="https://github.com">
-  <img src="https://shields.io" height="42" alt="Get it on Orion Store" />
+  <img src="https://shields.io" height="45" alt="Get it on Orion Store" />
 </a>
 
 ## Screenshots
@@ -104,7 +104,7 @@ Rinox Player has been qualitatively tested across real Android devices spanning 
 
 ## Contributing
 
-Contributions, bug reports, and feature suggestions are welcome! Please feel free to open an issue in the [Issues](https://github.com) section with your device model, Android version, app version, and selected decoder mode.
+Contributions, bug reports, and feature suggestions are welcome! Please feel free to open an issue in the [Issues][issues-url] section with your device model, Android version, app version, and selected decoder mode.
 
 ## Credits
 
@@ -117,3 +117,12 @@ Contributions, bug reports, and feature suggestions are welcome! Please feel fre
 ## License
 
 Rinox Player is licensed under the GNU General Public License v3.0. See the [LICENSE](LICENSE) file for more information.
+
+[release-badge]: https://shields.io
+[orion-badge]: https://shields.io
+[downloads-badge]: https://shields.io
+[stars-badge]: https://shields.io
+[license-badge]: https://shields.io
+[releases-url]: https://github.com
+[stargazers-url]: https://github.com
+[issues-url]: https://github.com
