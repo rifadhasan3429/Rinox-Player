@@ -1809,6 +1809,11 @@ fun VideoPlayerScreen(
                             // Small, clear liquid-glass zoom control matching the other player actions.
                             Row(
                                 modifier = Modifier
+                              .offset(
+                               x = if (maxWidth < 430.dp) 48.dp else 0.dp,
+                               y = if (maxWidth < 430.dp) (-50).dp else 0.dp
+                               )
+                                            
                                     .liquidGlassSurface(shape = RoundedCornerShape(22.dp))
                                     .padding(horizontal = 3.dp, vertical = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
