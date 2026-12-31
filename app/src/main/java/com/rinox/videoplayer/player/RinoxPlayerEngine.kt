@@ -91,22 +91,6 @@ class RinoxPlayerEngine(private val context: Context) {
         exoPlayer?.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
     }
 
-    /** Reuses the already assigned MediaItem after a recoverable playback error.
-     * Avoids rebuilding the media source and rescanning subtitle configurations.
-     */
-    fun recoverFromIoGlitch(positionMs: Long) {
-        val player = exoPlayer ?: return
-        try {
-            player.setSeekParameters(SeekParameters.NEXT_SYNC)
-            player.seekTo(positionMs.coerceAtLeast(0L))
-            player.prepare()
-            player.playWhenReady = true
-            Log.w("RinoxSeekTrace", "recovery re-prepare same media at=${positionMs.coerceAtLeast(0L)}")
-        } catch (e: Exception) {
-            Log.e("RinoxSeekTrace", "same-media recovery failed", e)
-        }
-    }
-
     fun trySkipDamagedOpeningSegment(knownDurationMs: Long): Long? {
         val player = exoPlayer ?: return null
         if (openingSkipAttemptIndex >= openingSkipProbesMs.size) return null
