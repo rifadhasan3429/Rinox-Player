@@ -877,15 +877,8 @@ fun VideoPlayerScreen(
                 feedbackState.show("Switched to $fallbackMode Decoder", Icons.Rounded.Memory)
             },
             onIoGlitchRecover = { resumePosMs ->
-                engine.prepareMedia(
-                    uri = currentVideo.uri,
-                    videoPath = currentVideo.path,
-                    startPositionMs = resumePosMs,
-                    autoLoadSubtitles = settings.autoLoadSubtitles && !subtitlesDisabled,
-                    customSubUri = customSubUri,
-                    customSubName = customSubName,
-                    preferDirectFileUri = false
-                )
+                // Reuse the existing MediaItem; do not rebuild the media source for each recovery.
+                engine.recoverFromIoGlitch(resumePosMs)
             },
             onDamagedOpeningSkipped = { jumpedPosMs ->
                 currentPosState.longValue = jumpedPosMs
@@ -899,6 +892,7 @@ fun VideoPlayerScreen(
                     .edit().remove(currentVideo.path).apply()
                 when {
                     loopMode == 1 -> {
+                        engine.markSeekStart()
                         activePlayer?.seekTo(0L)
                         activePlayer?.play()
                     }
@@ -956,6 +950,7 @@ fun VideoPlayerScreen(
                 if (dur > 0L && dur != durationState.longValue) durationState.longValue = dur
 
                 if (abPointAMs >= 0L && abPointBMs > abPointAMs && pos >= abPointBMs) {
+                    engine.markSeekStart()
                     p.seekTo(abPointAMs)
                 }
 
