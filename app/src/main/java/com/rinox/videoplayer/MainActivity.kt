@@ -78,12 +78,11 @@ import com.rinox.videoplayer.ui.screens.SettingsScreen
 import com.rinox.videoplayer.ui.screens.VideoPlayerScreen
 import com.rinox.videoplayer.ui.theme.*
 import com.rinox.videoplayer.utils.FormatUtils
-import com.rinox.videoplayer.utils.GitHubReleaseInfo
-import com.rinox.videoplayer.utils.GitHubUpdateChecker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+
 class MainActivity : ComponentActivity() {
 
     private var isInPipModeState by mutableStateOf(false)
@@ -122,9 +121,8 @@ class MainActivity : ComponentActivity() {
                     WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
                 }
             }
-            
 
-          RinoxPlayerTheme(darkTheme = isDark, accentColor = accentColor) {
+            RinoxPlayerTheme(darkTheme = isDark, accentColor = accentColor) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = if (isDark) DarkBg else LightBg
@@ -175,19 +173,6 @@ fun RinoxAppContent(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
         hasPermission = checkStoragePermission(context)
-    }
-
-    var availableUpdate by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
-    var isDownloadingUpdate by remember { mutableStateOf(false) }
-    var updateDownloadProgress by remember { mutableIntStateOf(0) }
-    var pendingInstallRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
-
-    LaunchedEffect(Unit) {
-        delay(2000L)
-        val rel = GitHubUpdateChecker.checkForUpdate(context)
-        if (rel != null) {
-            availableUpdate = rel
-        }
     }
 
     var showSignature by remember { mutableStateOf(true) }
@@ -328,6 +313,7 @@ fun RinoxAppContent(
             openedFolder = sortedFlds.find { it.path == openedFolder?.path }
         }
     }
+
     fun refreshMedia(silent: Boolean = false, userPullRefresh: Boolean = false) {
         if (!hasPermission) return
         scope.launch {
@@ -381,8 +367,6 @@ fun RinoxAppContent(
             isLoading = false
             isManualRefreshing = false
 
-            // Show the library as soon as the lightweight scan finishes. Resolve any
-            // uncached FPS metadata afterwards, without holding the initial loading UI.
             if (coldStartWithoutCache && hasPermission) {
                 val (enrichedFolders, enrichedVideos) = repository.loadAllMedia(
                     settings = scanSettings,
@@ -402,7 +386,6 @@ fun RinoxAppContent(
             }
         }
     }
-
     val mediaDeleteLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -412,6 +395,7 @@ fun RinoxAppContent(
             refreshMedia(silent = true)
         }
     }
+
     val pullRefreshConnection = remember {
         var accumulatedPull = 0f
         object : NestedScrollConnection {
@@ -465,6 +449,7 @@ fun RinoxAppContent(
             }
         }
     }
+
     DisposableEffect(hasPermission, lifecycleOwner) {
         var debounceJob: Job? = null
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -478,7 +463,6 @@ fun RinoxAppContent(
                 }
             }
         }
-
         if (hasPermission) {
             try {
                 context.contentResolver.registerContentObserver(
@@ -495,23 +479,6 @@ fun RinoxAppContent(
                 if (permNow != hasPermission) {
                     hasPermission = permNow
                 }
-                val pending = pendingInstallRelease
-                if (pending != null && GitHubUpdateChecker.canInstallUnknownApps(context)) {
-                    pendingInstallRelease = null
-                    isDownloadingUpdate = true
-                    updateDownloadProgress = 0
-                    scope.launch {
-                        GitHubUpdateChecker.downloadAndInstallInApp(
-                            context = context,
-                            release = pending,
-                            onProgress = { pct -> updateDownloadProgress = pct },
-                            onFinished = { _, msg ->
-                                isDownloadingUpdate = false
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
-                        )
-                    }
-                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(lifeObserver)
@@ -524,6 +491,7 @@ fun RinoxAppContent(
             lifecycleOwner.lifecycle.removeObserver(lifeObserver)
         }
     }
+
     LaunchedEffect(initialExternalUri) {
         if (initialExternalUri != null) {
             val extItem = VideoItem(
@@ -573,7 +541,6 @@ fun RinoxAppContent(
         )
         return
     }
-
     BackHandler(enabled = isSelectionMode || openedFolder != null || isSearchActive || activeScreen != 0) {
         when {
             isSelectionMode -> clearSelection()
@@ -1352,7 +1319,6 @@ fun RinoxAppContent(
                                     },
                                     onClick = { activePlaylist = filteredVideos; activeIndex = idx },
                                     onPlay = { activePlaylist = filteredVideos; activeIndex = idx },
-
                                     onRename = { videoToRename = video },
                                     onCopyTo = {
                                         scope.launch {
@@ -1435,7 +1401,6 @@ fun RinoxAppContent(
                             }
                         }
                     }
-
                 } else {
                     if (filteredFolders.isEmpty()) {
                         Text("No video folders found", color = Color.Gray, modifier = Modifier.align(Alignment.Center))
@@ -1573,7 +1538,6 @@ fun RinoxAppContent(
             }
         )
     }
-
     batchCopyVideos?.let { targets ->
         TargetFolderPickerDialog(
             title = "Copy ${targets.size} Video(s) to...",
@@ -1705,41 +1669,6 @@ fun RinoxAppContent(
                     Text("Cancel", color = Color(0xFFEF5350))
                 }
             }
-        )
-    }
-
-    if (isDownloadingUpdate) {
-        PremiumUpdateProgressDialog(progress = updateDownloadProgress, accentColor = RinoxBlue)
-    }
-
-    availableUpdate?.let { rel ->
-        PremiumUpdateDialog(
-            release = rel,
-            onDismiss = { availableUpdate = null },
-            onUpdate = {
-                val target = rel
-                availableUpdate = null
-                if (!GitHubUpdateChecker.canInstallUnknownApps(context)) {
-                    pendingInstallRelease = target
-                    Toast.makeText(context, "Please allow 'Install unknown apps' first", Toast.LENGTH_LONG).show()
-                    GitHubUpdateChecker.openInstallPermissionSettings(context)
-                } else {
-                    isDownloadingUpdate = true
-                    updateDownloadProgress = 0
-                    scope.launch {
-                        GitHubUpdateChecker.downloadAndInstallInApp(
-                            context = context,
-                            release = target,
-                            onProgress = { pct -> updateDownloadProgress = pct },
-                            onFinished = { _, msg ->
-                                isDownloadingUpdate = false
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
-                        )
-                    }
-                }
-            },
-            accentColor = RinoxBlue
         )
     }
 
