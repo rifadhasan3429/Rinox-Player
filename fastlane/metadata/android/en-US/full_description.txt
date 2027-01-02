@@ -1,0 +1,21 @@
+Stop settling for basic video players. Rinox Player brings every feature you could ever want—from A to Z—into one fast, ad-free, and beautifully crafted Android app built with Kotlin, Jetpack Compose, and Material 3.
+
+Powered by AndroidX Media3 and NextLib FFmpeg extensions, Rinox Player handles everything from standard 8-bit videos to 10-bit (HDR/Main10) and 4K high-bitrate playback effortlessly, paired with pro-grade tools you actually use every day:
+
+Key Features:
+- Hybrid Decoder Engine (HW / HW+ / SW): Smooth 8-bit, 10-bit, and 4K playback via Media3 and NextLib FFmpeg with Smooth Performance Mode for mid-range devices.
+- Online Subtitle Discovery & AI Translation: Search subtitles across 27+ sources with automatic title/episode detection, local auto-loading, custom styling, and built-in AI-assisted translation.
+- Pro Playback Controls: Playback speed control, A-B Repeat, Night Mode, In-Player Screenshot, Screen Rotation, Shuffle, and Screen Lock.
+- Display & Gesture Mastery: Pinch-to-zoom (50%-127%+), pan, crop, stretch fitting, vertical edge swipes for brightness and volume, configurable Tap-to-Seek (5s/10s/15s/30s), and playback resume.
+- Audio & Headphone Intelligence: Built-in Equalizer presets, Software Volume Boost, Background Audio playback, Picture-in-Picture (PiP), Auto-Pause on headphone unplug, and Auto Headphone Background Mode.
+- Smart Media Library: Folders, Files, and All Videos views, List/Grid layouts, 10 sort modes, natural episode sorting (S01E02 before S01E10), and customizable badges.
+- 4-Digit PIN Privacy Vault: Keep your personal videos safely separated from the main library.
+- Modern Material 3 UI: True AMOLED Dark and Flagship Light themes with 6 custom accent colors.
+
+Supported Formats:
+- Video: H.263, H.264 AVC, H.265 HEVC (8-bit & 10-bit), MPEG-4 SP, VP8, VP9, AV1
+- Audio: Vorbis, Opus, FLAC, ALAC, PCM/WAVE, MP1, MP2, MP3, AMR, AAC, AC-3, E-AC-3, DTS, DTS-HD, TrueHD
+- Subtitles: SRT, SSA, ASS, TTML, VTT
+
+Privacy & Open Source:
+100% free and open-source (GPL-3.0) with zero ads and zero tracking. Internet access is used strictly when you search/download online subtitles or translate subtitles.
