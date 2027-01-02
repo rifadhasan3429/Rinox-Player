@@ -213,7 +213,7 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsCategoryCard(title = "4. Hardware Decoder Engine", icon = Icons.Rounded.Memory) {
+                SettingsCategoryCard(title = "4. Hybrid Decoder Engine", icon = Icons.Rounded.Memory) {
                     Text("Default Decoder Priority: ${settings.defaultDecoder}", color = textMain, fontSize = 14.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("HW", "HW+", "SW").forEach { mode ->
