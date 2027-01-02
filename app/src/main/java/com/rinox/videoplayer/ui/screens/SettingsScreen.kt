@@ -1,6 +1,8 @@
 package com.rinox.videoplayer.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -20,23 +23,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import com.rinox.videoplayer.data.AppSettings
-import com.rinox.videoplayer.ui.components.PremiumUpdateDialog
-import com.rinox.videoplayer.ui.components.PremiumUpdateProgressDialog
 import com.rinox.videoplayer.ui.theme.*
-import com.rinox.videoplayer.utils.GitHubReleaseInfo
-import com.rinox.videoplayer.utils.GitHubUpdateChecker
-import kotlinx.coroutines.launch
 
 val AccentPalette = listOf(
     Color(0xFF2196F3),
@@ -56,43 +53,19 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
     var showPinDialog by remember { mutableStateOf(false) }
     var pinFirstInput by remember { mutableStateOf("") }
     var pinConfirmInput by remember { mutableStateOf("") }
     var isPinConfirmStep by remember { mutableStateOf(false) }
     var pinDialogError by remember { mutableStateOf<String?>(null) }
-    var isCheckingUpdate by remember { mutableStateOf(false) }
-    var availableRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
-    var isDownloadingUpdate by remember { mutableStateOf(false) }
-    var updateDownloadProgress by remember { mutableIntStateOf(0) }
-    var pendingInstallRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
 
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val pending = pendingInstallRelease
-                if (pending != null && GitHubUpdateChecker.canInstallUnknownApps(context)) {
-                    pendingInstallRelease = null
-                    isDownloadingUpdate = true
-                    updateDownloadProgress = 0
-                    scope.launch {
-                        GitHubUpdateChecker.downloadAndInstallInApp(
-                            context = context,
-                            release = pending,
-                            onProgress = { pct -> updateDownloadProgress = pct },
-                            onFinished = { _, msg ->
-                                isDownloadingUpdate = false
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
-                        )
-                    }
-                }
-            }
+    val appVersion = remember {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "1.0.210"
+        } catch (_: Exception) {
+            "1.0.210"
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val bgMain = MaterialTheme.colorScheme.background
@@ -104,7 +77,7 @@ fun SettingsScreen(
         containerColor = bgMain,
         topBar = {
             TopAppBar(
-                title = { Text("Pro Settings", color = textMain, fontWeight = FontWeight.Bold) },
+                title = { Text("Settings", color = textMain, fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = textMain)
@@ -155,7 +128,6 @@ fun SettingsScreen(
                         checked = settings.showVideoSize,
                         onCheckedChange = { onUpdateSettings(settings.copy(showVideoSize = it)) }
                     )
-
                     SettingSwitchRow(
                         title = "Show Video FPS (30/60 FPS)",
                         subtitle = "Display frame rate badge under video title",
@@ -241,7 +213,7 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsCategoryCard(title = "4. Hybrid Decoder Engine", icon = Icons.Rounded.Memory) {
+                SettingsCategoryCard(title = "4. Hardware Decoder Engine", icon = Icons.Rounded.Memory) {
                     Text("Default Decoder Priority: ${settings.defaultDecoder}", color = textMain, fontSize = 14.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("HW", "HW+", "SW").forEach { mode ->
@@ -260,6 +232,7 @@ fun SettingsScreen(
                     )
                 }
             }
+
             item {
                 SettingsCategoryCard(title = "5. Audio & Headphone", icon = Icons.Rounded.Headphones) {
                     SettingSwitchRow(
@@ -274,6 +247,7 @@ fun SettingsScreen(
                     )
                 }
             }
+
             item {
                 SettingsCategoryCard(title = "6. Subtitle Engine", icon = Icons.Rounded.Subtitles) {
                     SettingSwitchRow(
@@ -292,43 +266,50 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsCategoryCard(title = "7. About Rinox Player & Updates", icon = Icons.Rounded.Info) {
-                    val currentVer = remember { GitHubUpdateChecker.getCurrentAppVersion(context) }
-                    Text("Rinox Player v$currentVer (64-Bit ARM64)", color = textMain, fontWeight = FontWeight.SemiBold)
-                    Text("Crafted by Rifad Hasan • Zero-Load Engine", color = textSub, fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Button(
-                        onClick = {
-                            if (!isCheckingUpdate) {
-                                isCheckingUpdate = true
-                                scope.launch {
-                                    val rel = GitHubUpdateChecker.checkForUpdate(context)
-                                    isCheckingUpdate = false
-                                    if (rel != null) {
-                                        availableRelease = rel
-                                    } else {
-                                        Toast.makeText(context, "You are using the latest version!", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = RinoxBlue),
-                        modifier = Modifier.fillMaxWidth()
+                SettingsCategoryCard(title = "7. About Rinox Player", icon = Icons.Rounded.Info) {
+                    Text("Rinox Player v$appVersion", color = textMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text("Open Source (GPL-3.0) • Ad-Free & Privacy Focused", color = textSub, fontSize = 12.5.sp)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val profileUrl = "https://github.com/rifadhasan3429/Rinox-Player"
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = cardSurface,
+                        border = BorderStroke(1.dp, RinoxBlue.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { uriHandler.openUri(profileUrl) }
                     ) {
-                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (isCheckingUpdate) "Checking GitHub Releases..." else "Check for Updates",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GitHubVectorLogo(tint = textMain, modifier = Modifier.size(22.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = "Rifad Hasan",
+                                color = textMain,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open GitHub",
+                                tint = RinoxBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(24.dp))
             }
         }
     }
-
     if (showPinDialog) {
         val pinFocusRequester = remember { FocusRequester() }
         LaunchedEffect(isPinConfirmStep) {
@@ -431,39 +412,42 @@ fun SettingsScreen(
             }
         )
     }
-    if (isDownloadingUpdate) {
-        PremiumUpdateProgressDialog(progress = updateDownloadProgress, accentColor = RinoxBlue)
-    }
+}
 
-    availableRelease?.let { rel ->
-        PremiumUpdateDialog(
-            release = rel,
-            onDismiss = { availableRelease = null },
-            onUpdate = {
-                val target = rel
-                availableRelease = null
-                if (!GitHubUpdateChecker.canInstallUnknownApps(context)) {
-                    pendingInstallRelease = target
-                    Toast.makeText(context, "Please allow 'Install unknown apps' first", Toast.LENGTH_LONG).show()
-                    GitHubUpdateChecker.openInstallPermissionSettings(context)
-                } else {
-                    isDownloadingUpdate = true
-                    updateDownloadProgress = 0
-                    scope.launch {
-                        GitHubUpdateChecker.downloadAndInstallInApp(
-                            context = context,
-                            release = target,
-                            onProgress = { pct -> updateDownloadProgress = pct },
-                            onFinished = { _, msg ->
-                                isDownloadingUpdate = false
-                                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                            }
-                        )
-                    }
-                }
-            },
-            accentColor = RinoxBlue
-        )
+@Composable
+private fun GitHubVectorLogo(tint: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val scale = size.minDimension / 24f
+        val path = Path().apply {
+            moveTo(12f * scale, 0.297f * scale)
+            cubicTo(5.37f * scale, 0.297f * scale, 0f * scale, 5.67f * scale, 0f * scale, 12.297f * scale)
+            cubicTo(0f * scale, 17.6f * scale, 3.438f * scale, 22.097f * scale, 8.205f * scale, 23.682f * scale)
+            cubicTo(8.805f * scale, 23.795f * scale, 9.025f * scale, 23.424f * scale, 9.025f * scale, 23.105f * scale)
+            cubicTo(9.025f * scale, 22.82f * scale, 9.015f * scale, 22.065f * scale, 9.01f * scale, 21.065f * scale)
+            cubicTo(5.672f * scale, 21.789f * scale, 4.968f * scale, 19.455f * scale, 4.968f * scale, 19.455f * scale)
+            cubicTo(4.422f * scale, 18.07f * scale, 3.633f * scale, 17.7f * scale, 3.633f * scale, 17.7f * scale)
+            cubicTo(2.546f * scale, 16.956f * scale, 3.717f * scale, 16.971f * scale, 3.717f * scale, 16.971f * scale)
+            cubicTo(4.922f * scale, 17.055f * scale, 5.555f * scale, 18.207f * scale, 5.555f * scale, 18.207f * scale)
+            cubicTo(6.625f * scale, 20.042f * scale, 8.364f * scale, 19.512f * scale, 9.05f * scale, 19.205f * scale)
+            cubicTo(9.158f * scale, 18.429f * scale, 9.467f * scale, 17.9f * scale, 9.81f * scale, 17.6f * scale)
+            cubicTo(7.145f * scale, 17.3f * scale, 4.344f * scale, 16.268f * scale, 4.344f * scale, 11.67f * scale)
+            cubicTo(4.344f * scale, 10.36f * scale, 4.809f * scale, 9.29f * scale, 5.579f * scale, 8.45f * scale)
+            cubicTo(5.444f * scale, 8.147f * scale, 5.039f * scale, 6.927f * scale, 5.684f * scale, 5.274f * scale)
+            cubicTo(5.684f * scale, 5.274f * scale, 6.689f * scale, 4.952f * scale, 8.984f * scale, 6.504f * scale)
+            cubicTo(9.944f * scale, 6.237f * scale, 10.964f * scale, 6.105f * scale, 11.984f * scale, 6.098f * scale)
+            cubicTo(13.004f * scale, 6.105f * scale, 14.024f * scale, 6.237f * scale, 14.984f * scale, 6.504f * scale)
+            cubicTo(17.264f * scale, 4.952f * scale, 18.269f * scale, 5.274f * scale, 18.269f * scale, 5.274f * scale)
+            cubicTo(18.914f * scale, 6.927f * scale, 18.509f * scale, 8.147f * scale, 18.389f * scale, 8.45f * scale)
+            cubicTo(19.154f * scale, 9.29f * scale, 19.619f * scale, 10.36f * scale, 19.619f * scale, 11.67f * scale)
+            cubicTo(19.619f * scale, 16.28f * scale, 16.814f * scale, 17.295f * scale, 14.144f * scale, 17.59f * scale)
+            cubicTo(14.564f * scale, 17.95f * scale, 14.954f * scale, 18.686f * scale, 14.954f * scale, 19.81f * scale)
+            cubicTo(14.954f * scale, 21.416f * scale, 14.939f * scale, 22.706f * scale, 14.939f * scale, 23.096f * scale)
+            cubicTo(14.939f * scale, 23.411f * scale, 15.149f * scale, 23.786f * scale, 15.764f * scale, 23.666f * scale)
+            cubicTo(20.565f * scale, 22.092f * scale, 24f * scale, 17.592f * scale, 24f * scale, 12.297f * scale)
+            cubicTo(24f * scale, 5.67f * scale, 18.627f * scale, 0.297f * scale, 12f * scale, 0.297f * scale)
+            close()
+        }
+        drawPath(path = path, color = tint)
     }
 }
 
